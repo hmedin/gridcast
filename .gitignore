@@ -15,3 +15,6 @@ artifacts/
 *.idx
 *.parquet
 *.csv
+
+# local instructions for Claude, kept out of git
+CLAUDE.md

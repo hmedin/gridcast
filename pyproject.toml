@@ -2,7 +2,6 @@
 name = "gridcast"
 version = "0.1.0"
 description = "Next-day ERCOT load, solar and wind forecasts from public data, graded daily against ERCOT's day-ahead forecast."
-readme = "CLAUDE.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # ERCOT data (load, fuel mix, prices, ERCOT forecasts)
