@@ -31,6 +31,10 @@ def api_client():
         username=os.environ["ERCOT_API_USERNAME"],
         password=os.environ["ERCOT_API_PASSWORD"],
         public_subscription_key=os.environ["ERCOT_API_KEY"],
+        # ERCOT rate-limits bursts (about 30 requests a minute); pace requests and
+        # allow more retries so history pulls don't fail.
+        sleep_seconds=2.5,
+        max_retries=6,
     )
 
 
