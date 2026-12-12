@@ -1,0 +1,220 @@
+"""SQLAlchemy table definitions. All timestamps are timestamptz in UTC.
+
+Locked tables (``forecast``, ``ercot_forecast_snapshot``) are append-only: a
+database trigger rejects UPDATE, DELETE and TRUNCATE (see the first migration).
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    DateTime,
+    Float,
+    Identity,
+    Index,
+    SmallInteger,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+TZ = DateTime(timezone=True)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _pulled_at() -> Mapped[datetime]:
+    return mapped_column(TZ, nullable=False, server_default=func.now())
+
+
+# --- ERCOT -----------------------------------------------------------------
+
+
+class ErcotLoad(Base):
+    """Actual system load. ``resolution_min`` is 5 (real-time) or 60 (hourly settled)."""
+
+    __tablename__ = "ercot_load"
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    resolution_min: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    load_mw: Mapped[float] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class ErcotFuelMix(Base):
+    """Generation by fuel, 5-minute, long format (one row per fuel)."""
+
+    __tablename__ = "ercot_fuel_mix"
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    fuel: Mapped[str] = mapped_column(String(32), primary_key=True)
+    mw: Mapped[float] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class ErcotSpp(Base):
+    """Settlement point prices at hubs and load zones only. market is 'RT' (15-min) or 'DA'."""
+
+    __tablename__ = "ercot_spp"
+    market: Mapped[str] = mapped_column(String(2), primary_key=True)
+    location: Mapped[str] = mapped_column(String(32), primary_key=True)
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    interval_min: Mapped[int] = mapped_column(SmallInteger)
+    price: Mapped[float] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class ErcotRenewables(Base):
+    """Hourly actual solar/wind output and HSL (used for the curtailment estimate)."""
+
+    __tablename__ = "ercot_renewables"
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)  # solar | wind
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    actual_mw: Mapped[float | None] = mapped_column(Float)
+    hsl_mw: Mapped[float | None] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class RenewableCapacity(Base):
+    """Installed solar/wind capacity, used for capacity factors and normalized error."""
+
+    __tablename__ = "renewable_capacity"
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)
+    as_of: Mapped[date] = mapped_column(Date, primary_key=True)
+    capacity_mw: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(Text)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class ErcotForecastLatest(Base):
+    """ERCOT's most recent forecast for each hour, kept only while that hour is still ahead.
+
+    The secondary ("intraday best") benchmark. Upserted on every pull.
+    """
+
+    __tablename__ = "ercot_forecast_latest"
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    forecast_mw: Mapped[float] = mapped_column(Float)
+    published_at: Mapped[datetime] = mapped_column(TZ)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class ErcotForecastSnapshot(Base):
+    """ERCOT's day-ahead forecast: the newest posting before our issue time. APPEND-ONLY."""
+
+    __tablename__ = "ercot_forecast_snapshot"
+    operating_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    forecast_mw: Mapped[float] = mapped_column(Float)
+    published_at: Mapped[datetime] = mapped_column(TZ)  # ERCOT's posting time
+    snapshot_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    source: Mapped[str] = mapped_column(String(8))  # live | backfill
+
+
+# --- Weather ---------------------------------------------------------------
+
+
+class WeatherForecast(Base):
+    """Point weather forecasts. source is 'hrrr' or 'nws'; run_time is the model run/issue time."""
+
+    __tablename__ = "weather_forecast"
+    source: Mapped[str] = mapped_column(String(8), primary_key=True)
+    run_time: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    point: Mapped[str] = mapped_column(String(32), primary_key=True)
+    valid_time: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    temp_c: Mapped[float | None] = mapped_column(Float)
+    dewpoint_c: Mapped[float | None] = mapped_column(Float)
+    wind_speed_80m: Mapped[float | None] = mapped_column(Float)  # m/s
+    wind_dir_80m: Mapped[float | None] = mapped_column(Float)  # degrees
+    ghi_wm2: Mapped[float | None] = mapped_column(Float)  # downward shortwave
+    cloud_pct: Mapped[float | None] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+    __table_args__ = (Index("ix_weather_forecast_valid", "source", "point", "valid_time"),)
+
+
+class WeatherObs(Base):
+    """NWS station observations: labels and analysis only, never model inputs for day D."""
+
+    __tablename__ = "weather_obs"
+    station: Mapped[str] = mapped_column(String(8), primary_key=True)
+    obs_time: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    temp_c: Mapped[float | None] = mapped_column(Float)
+    dewpoint_c: Mapped[float | None] = mapped_column(Float)
+    wind_speed_ms: Mapped[float | None] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+# --- Our forecasts and grades ----------------------------------------------
+
+
+class Forecast(Base):
+    """Our locked forecasts (model 'gridcast' and the 'baseline'). APPEND-ONLY."""
+
+    __tablename__ = "forecast"
+    operating_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)
+    model: Mapped[str] = mapped_column(String(16), primary_key=True)
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    forecast_mw: Mapped[float] = mapped_column(Float)
+    issued_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    model_version: Mapped[str] = mapped_column(Text)
+    weather_run: Mapped[str | None] = mapped_column(Text)  # e.g. "hrrr 2026-12-12T06Z"
+
+
+class Grade(Base):
+    """Daily error per target and forecaster. Recomputable if ERCOT revises actuals.
+
+    forecaster: gridcast | baseline | ercot_da | ercot_latest.
+    Metrics per CLAUDE.md: load -> MAPE + MAE; solar/wind -> MAE + nMAE (by capacity).
+    """
+
+    __tablename__ = "grade"
+    operating_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)
+    forecaster: Mapped[str] = mapped_column(String(16), primary_key=True)
+    mape: Mapped[float | None] = mapped_column(Float)
+    mae_mw: Mapped[float] = mapped_column(Float)
+    nmae: Mapped[float | None] = mapped_column(Float)
+    n_hours: Mapped[int] = mapped_column(SmallInteger)
+    graded_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+# --- Job bookkeeping -------------------------------------------------------
+
+
+class JobRun(Base):
+    """One row per job run; the dashboard uses it to warn when data is stale."""
+
+    __tablename__ = "job_run"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    job: Mapped[str] = mapped_column(String(32))
+    started_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(TZ)
+    status: Mapped[str] = mapped_column(String(8))  # running | ok | failed
+    message: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (Index("ix_job_run_job_started", "job", "started_at"),)
+
+
+class JobGap(Base):
+    """Data that a job failed to fetch after retries, so it can be backfilled later."""
+
+    __tablename__ = "job_gap"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    job: Mapped[str] = mapped_column(String(32))
+    dataset: Mapped[str] = mapped_column(String(64))
+    range_start: Mapped[datetime | None] = mapped_column(TZ)
+    range_end: Mapped[datetime | None] = mapped_column(TZ)
+    error: Mapped[str] = mapped_column(Text)
+    logged_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(TZ)
+
+
+APPEND_ONLY_TABLES: tuple[str, ...] = ("forecast", "ercot_forecast_snapshot")
