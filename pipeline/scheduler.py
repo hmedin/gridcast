@@ -43,6 +43,15 @@ def build_scheduler() -> BlockingScheduler:
         id="weather_hourly",
         misfire_grace_time=900,
     )
+    # Extra pull just before the 10:00 issue time, so the 12Z HRRR run (the one the
+    # backfill assumes, see weather.hrrr_run_for_issue) is stored in time, even in
+    # summer when 9:10 CT can be too early for it.
+    sched.add_job(
+        lambda: weather_job.run(engine),
+        CronTrigger(hour=9, minute=35, timezone=CT),
+        id="weather_pre_issue",
+        misfire_grace_time=600,
+    )
     return sched
 
 
