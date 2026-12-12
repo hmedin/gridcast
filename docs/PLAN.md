@@ -9,8 +9,8 @@ updated at the end of each step so any session (local or cloud) can pick up.
 | 1. Scaffold (uv, Python 3.12, layout) | done |
 | 2. Postgres schema on Supabase, append-only locks | done |
 | 3. Ingest jobs + weather + worker | done, run live, 41 tests passing |
-| 4. Deploy the worker to Lightsail (moved up so jobs run with the PC off) | **next** |
-| 5. Backfill history (runs on the server) | todo |
+| 4. Deploy the worker to Lightsail (moved up so jobs run with the PC off) | done: live at 52.203.79.120 since 2026-12-12 23:17 UTC, peak 297 MB |
+| 5. Backfill history (runs on the server) | **next** |
 | 6. Model + backtest, one target at a time | todo |
 | 7. Issue + grade | todo |
 | 8. Streamlit dashboard behind nginx | todo |
@@ -43,7 +43,7 @@ updated at the end of each step so any session (local or cloud) can pick up.
   - a `gridcast` user, the repo at `/opt/gridcast`, and `uv sync`
   - the systemd units, then `alembic upgrade head`
 - Units: `gridcast-worker.service` runs `python -m pipeline.scheduler`. `gridcast-app.service` (Streamlit) is added in step 8.
-- The user creates the instance (Ubuntu LTS, $7 plan) and a static IP, and gives the server access to the repo. A deploy key is the simplest way for a private repo.
+- Done: $7 plan, Ubuntu 24.04, static IP 52.203.79.120 (`gridcast-ip`), read-only deploy key `lightsail-server`. See `deploy/README.md` for commands.
 - Checks:
   - The worker is active after a reboot.
   - `job_run` fills every 5 minutes and `job_gap` stays empty.
