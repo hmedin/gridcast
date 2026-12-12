@@ -25,7 +25,8 @@ HOME_DIR=/opt/gridcast
 APP=$HOME_DIR/app
 ENV_FILE=/etc/gridcast.env
 
-as_gridcast() { sudo -u gridcast -H bash -lc "$*"; }
+# Run as the gridcast user, from its home folder, with its uv on PATH.
+as_gridcast() { sudo -u gridcast -H bash -c "cd ~ && export PATH=\$HOME/.local/bin:\$PATH && $*"; }
 
 echo "== swap"
 if ! swapon --show | grep -q /swapfile; then

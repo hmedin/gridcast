@@ -13,7 +13,7 @@ run_as_service() {
         /opt/gridcast/.local/bin/"$@"
 }
 APP=/opt/gridcast/app
-sudo -u gridcast -H bash -lc "cd $APP && git pull --ff-only && uv sync --frozen --no-dev"
+sudo -u gridcast -H bash -c "export PATH=\$HOME/.local/bin:\$PATH && cd $APP && git pull --ff-only && uv sync --frozen --no-dev"
 run_as_service uv run --frozen --no-dev alembic upgrade head
 install -m 644 "$APP/deploy/gridcast-worker.service" /etc/systemd/system/gridcast-worker.service
 systemctl daemon-reload
