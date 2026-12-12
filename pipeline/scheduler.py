@@ -1,0 +1,58 @@
+"""The always-on worker: runs every job on its schedule (times in US/Central).
+
+    uv run python -m pipeline.scheduler
+
+Each job is also runnable on its own (see CLAUDE.md commands), so plain cron works too.
+A job that is still running when its next turn comes is skipped, never doubled up.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from db.session import get_engine
+from pipeline import ingest, weather_job
+from pipeline.config import CT
+from pipeline.jobs import setup_logging
+
+log = logging.getLogger("gridcast")
+
+
+def build_scheduler() -> BlockingScheduler:
+    engine = get_engine()
+    sched = BlockingScheduler(
+        timezone=CT,
+        job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 120},
+    )
+    sched.add_job(
+        lambda: ingest.run_5min(engine),
+        CronTrigger(minute="*/5", second=30, timezone=CT),
+        id="ingest_5min",
+    )
+    sched.add_job(
+        lambda: ingest.run_hourly(engine),
+        CronTrigger(minute=20, timezone=CT),
+        id="ingest_hourly",
+    )
+    sched.add_job(
+        lambda: weather_job.run(engine),
+        CronTrigger(minute=10, timezone=CT),
+        id="weather_hourly",
+        misfire_grace_time=900,
+    )
+    return sched
+
+
+def main() -> None:
+    setup_logging()
+    sched = build_scheduler()
+    for job in sched.get_jobs():
+        log.info("scheduled %s: %s", job.id, job.trigger)
+    sched.start()
+
+
+if __name__ == "__main__":
+    main()

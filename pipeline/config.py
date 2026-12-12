@@ -45,6 +45,13 @@ def next_operating_day(now_utc: datetime) -> date:
     return now_utc.astimezone(CT).date() + timedelta(days=1)
 
 
+# NWS observation stations (labels and analysis only, never model inputs for day D).
+STATIONS: tuple[str, ...] = (
+    "KIAH", "KHOU", "KDFW", "KDAL", "KSAT", "KAUS", "KACT", "KTYR",
+    "KMAF", "KABI", "KSJT", "KLBB", "KAMA", "KCRP", "KBRO", "KLRD",
+)  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Point:
     name: str
