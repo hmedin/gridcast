@@ -1,0 +1,17 @@
+# secrets
+.env
+*.env
+
+# python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# data dumps, caches and model artifacts (CLAUDE.md: never commit these)
+data/
+artifacts/
+*.grib2
+*.idx
+*.parquet
+*.csv
