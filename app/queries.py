@@ -1,0 +1,222 @@
+"""All dashboard data access. Kept free of Streamlit so a later FastAPI + React
+frontend can reuse it unchanged. Every function returns a DataFrame; times are UTC
+unless a column says otherwise.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pandas as pd
+from sqlalchemy import Engine, text
+
+from model.carbon import hourly_intensity
+from model.metrics import mae, mape
+from pipeline.config import operating_day_hours
+
+CT = "America/Chicago"
+
+
+def _df(engine: Engine, sql: str, **params) -> pd.DataFrame:
+    with engine.connect() as conn:
+        return pd.read_sql(text(sql), conn, params=params)
+
+
+def freshness(engine: Engine) -> pd.DataFrame:
+    """Last successful run and last failure per job."""
+    return _df(
+        engine,
+        """
+        SELECT job,
+               max(finished_at) FILTER (WHERE status = 'ok') AS last_ok,
+               max(finished_at) FILTER (WHERE status = 'failed') AS last_failed
+        FROM job_run
+        WHERE started_at > now() - interval '7 days'
+        GROUP BY job
+        """,
+    )
+
+
+def open_gaps(engine: Engine) -> int:
+    return int(
+        _df(
+            engine,
+            "SELECT count(*) AS n FROM job_gap "
+            "WHERE resolved_at IS NULL AND logged_at > now() - interval '2 days'",
+        )["n"].iloc[0]
+    )
+
+
+def actuals(engine: Engine, target: str, start, end) -> pd.Series:
+    """Hourly actuals in MW for [start, end), indexed by UTC hour start."""
+    if target == "load":
+        df = _df(
+            engine,
+            "SELECT interval_start, load_mw AS mw FROM ercot_load "
+            "WHERE resolution_min = 60 AND interval_start >= :a AND interval_start < :b",
+            a=start,
+            b=end,
+        )
+    else:
+        df = _df(
+            engine,
+            "SELECT interval_start, actual_mw AS mw FROM ercot_renewables "
+            "WHERE target = :t AND interval_start >= :a AND interval_start < :b",
+            t=target,
+            a=start,
+            b=end,
+        )
+    return df.set_index(pd.to_datetime(df["interval_start"], utc=True))["mw"]
+
+
+def ercot_day_ahead(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
+    """ERCOT's day-ahead snapshots for operating days in [start_day, end_day]."""
+    df = _df(
+        engine,
+        "SELECT operating_day, interval_start, forecast_mw, published_at "
+        "FROM ercot_forecast_snapshot WHERE target = :t "
+        "AND operating_day >= :a AND operating_day <= :b",
+        t=target,
+        a=start_day,
+        b=end_day,
+    )
+    df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return df
+
+
+def our_forecast(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
+    df = _df(
+        engine,
+        "SELECT operating_day, interval_start, forecast_mw, issued_at FROM forecast "
+        "WHERE target = :t AND model = 'gridcast' "
+        "AND operating_day >= :a AND operating_day <= :b",
+        t=target,
+        a=start_day,
+        b=end_day,
+    )
+    df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return df
+
+
+def grades(engine: Engine, start_day: date, end_day: date) -> pd.DataFrame:
+    return _df(
+        engine,
+        "SELECT * FROM grade WHERE operating_day >= :a AND operating_day <= :b",
+        a=start_day,
+        b=end_day,
+    )
+
+
+def ercot_daily_error(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
+    """Daily error of ERCOT's day-ahead forecast (MAPE for load, MAE otherwise).
+
+    Computed from snapshots and actuals so it is available before our own grading runs.
+    """
+    snaps = ercot_day_ahead(engine, target, start_day, end_day)
+    if snaps.empty:
+        return pd.DataFrame(columns=["operating_day", "mape", "mae_mw", "n_hours"])
+    act = actuals(
+        engine,
+        target,
+        operating_day_hours(start_day)[0],
+        operating_day_hours(end_day)[-1] + pd.Timedelta(hours=1),
+    )
+    rows = []
+    for day, g in snaps.groupby("operating_day"):
+        fc = g.set_index("interval_start")["forecast_mw"]
+        a = act.reindex(fc.index)
+        if a.notna().sum() < len(fc) - 1:  # skip days whose actuals aren't in yet
+            continue
+        rows.append(
+            {
+                "operating_day": day,
+                "mape": mape(a, fc) if target == "load" else None,
+                "mae_mw": mae(a, fc),
+                "n_hours": int(a.notna().sum()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def forecast_vs_actual(engine: Engine, target: str, day: date) -> pd.DataFrame:
+    """One operating day, hourly: actual, ERCOT day-ahead and our forecast (local time)."""
+    hours = operating_day_hours(day)
+    out = pd.DataFrame(index=hours)
+    out["actual"] = actuals(engine, target, hours[0], hours[-1] + pd.Timedelta(hours=1))
+    e = ercot_day_ahead(engine, target, day, day)
+    out["ercot_day_ahead"] = e.set_index("interval_start")["forecast_mw"]
+    o = our_forecast(engine, target, day, day)
+    out["gridcast"] = o.set_index("interval_start")["forecast_mw"]
+    out.index = out.index.tz_convert(CT)
+    out.index.name = "hour"
+    return out.reset_index()
+
+
+def curtailment_daily(engine: Engine, days: int = 90) -> pd.DataFrame:
+    """Estimated daily curtailment in MWh: sum over hours of max(HSL - actual, 0)."""
+    return _df(
+        engine,
+        """
+        SELECT target,
+               (interval_start AT TIME ZONE 'America/Chicago')::date AS day,
+               sum(greatest(hsl_mw - actual_mw, 0)) AS curtailed_mwh,
+               sum(actual_mw) AS generated_mwh,
+               count(*) AS n_hours
+        FROM ercot_renewables
+        WHERE interval_start > now() - make_interval(days => :d)
+          AND hsl_mw IS NOT NULL AND actual_mw IS NOT NULL
+        GROUP BY 1, 2
+        HAVING count(*) >= 20
+        ORDER BY 2
+        """,
+        d=days,
+    )
+
+
+def price_locations(engine: Engine) -> list[str]:
+    return _df(engine, "SELECT DISTINCT location FROM ercot_spp ORDER BY 1")["location"].tolist()
+
+
+def negative_price_hours(engine: Engine, location: str, days: int = 30) -> pd.DataFrame:
+    """Hours per day with negative prices: real-time (15-min intervals / 4) and day-ahead."""
+    return _df(
+        engine,
+        """
+        SELECT market,
+               (interval_start AT TIME ZONE 'America/Chicago')::date AS day,
+               sum(CASE WHEN price < 0 THEN interval_min ELSE 0 END) / 60.0 AS negative_hours,
+               sum(interval_min) / 60.0 AS covered_hours,
+               min(price) AS min_price
+        FROM ercot_spp
+        WHERE location = :loc AND interval_start > now() - make_interval(days => :d)
+        GROUP BY 1, 2
+        ORDER BY 2
+        """,
+        loc=location,
+        d=days,
+    )
+
+
+def carbon_by_hour(engine: Engine, day: date) -> pd.DataFrame:
+    """Estimated hourly carbon intensity for one local day, from the 5-minute fuel mix."""
+    hours = operating_day_hours(day)
+    df = _df(
+        engine,
+        "SELECT interval_start, fuel, mw FROM ercot_fuel_mix "
+        "WHERE interval_start >= :a AND interval_start < :b",
+        a=hours[0],
+        b=hours[-1] + pd.Timedelta(hours=1),
+    )
+    if df.empty:
+        return pd.DataFrame(columns=["hour", "kg_per_mwh"])
+    df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return hourly_intensity(df, tz=CT)
+
+
+def fuel_mix_days(engine: Engine) -> list[date]:
+    df = _df(
+        engine,
+        "SELECT DISTINCT (interval_start AT TIME ZONE 'America/Chicago')::date AS day "
+        "FROM ercot_fuel_mix ORDER BY 1 DESC LIMIT 60",
+    )
+    return df["day"].tolist()

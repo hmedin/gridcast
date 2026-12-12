@@ -54,6 +54,14 @@ def month_starts(start: date, end: date) -> list[date]:
     return out
 
 
+def _resolve(conn, dataset: str) -> None:
+    """A day that now succeeded closes any gap logged for it earlier."""
+    conn.execute(
+        text("UPDATE job_gap SET resolved_at = now() WHERE dataset = :d AND resolved_at IS NULL"),
+        {"d": dataset},
+    )
+
+
 def _gap(engine: Engine, dataset: str, err: Exception) -> None:
     msg = f"{type(err).__name__}: {err}"[:2000]
     log.warning("%s failed: %s", dataset, msg)
@@ -150,6 +158,7 @@ def backfill_ercot(engine: Engine, api, start: date, end: date) -> None:
                     )
                 upsert(conn, ErcotForecastLatest, dedupe(latest, ["target", "interval_start"]))
                 upsert(conn, ErcotRenewables, dedupe(actuals, ["target", "interval_start"]))
+                _resolve(conn, f"ercot_postings {d}")
             if i % 10 == 0 or i == len(todo):
                 log.info("ercot: %s/%s days (through %s)", i, len(todo), d)
         except Exception as exc:  # noqa: BLE001
@@ -234,6 +243,7 @@ def backfill_hrrr(
                         WeatherForecast,
                         dedupe(rows, ["source", "run_time", "point", "valid_time"]),
                     )
+                    _resolve(conn, f"hrrr {d}")
                 finished += 1
                 rate = (time.time() - t0) / finished
                 log.info(
