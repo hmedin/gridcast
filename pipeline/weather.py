@@ -12,7 +12,7 @@ import logging
 import math
 import re
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from pipeline.config import DATA_DIR, POINTS, UTC, Point
+from pipeline.config import DATA_DIR, POINTS, UTC, Point, issue_time, operating_day_hours
 
 log = logging.getLogger("gridcast")
 Row = dict[str, Any]
@@ -55,6 +55,25 @@ def latest_extended_runs(now_utc: datetime, lookback_h: int = 24) -> list[dateti
         if c.hour in HRRR_EXTENDED_RUNS:
             out.append(c.to_pydatetime())
     return out
+
+
+# An extended run is fully posted roughly 1h45m after it starts; allow 2h30m.
+HRRR_AVAILABLE_AFTER = pd.Timedelta(hours=2, minutes=30)
+
+
+def hrrr_run_for_issue(day: date) -> datetime:
+    """The HRRR run a live forecast for ``day`` would have used: the newest extended run
+    that was fully posted by issue time and covers the whole operating day.
+
+    Normally the 12Z run on D-1 (posted by ~14:30Z, before the 15Z/16Z issue time).
+    Backfill uses this so training sees the same kind of forecast as live runs.
+    """
+    hours = operating_day_hours(day)
+    cutoff = pd.Timestamp(issue_time(day))
+    for run in latest_extended_runs(cutoff.to_pydatetime(), lookback_h=36):
+        if pd.Timestamp(run) + HRRR_AVAILABLE_AFTER <= cutoff and fxx_for_hours(run, hours):
+            return run
+    raise ValueError(f"no HRRR extended run covers {day}")
 
 
 def rotate_to_earth(u: np.ndarray, v: np.ndarray, lon: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
