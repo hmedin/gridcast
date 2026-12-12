@@ -1,0 +1,88 @@
+# gridcast plan and status
+
+CLAUDE.md holds the rules; this file holds the plan and where we are. Keep it
+updated at the end of each step so any session (local or cloud) can pick up.
+
+## Status (2026-12-12)
+| Step | State |
+|---|---|
+| 1. Scaffold (uv, Python 3.12, layout) | done |
+| 2. Postgres schema on Supabase, append-only locks | done |
+| 3. Ingest jobs + weather + worker | done, run live, 41 tests passing |
+| 4. Deploy the worker to Lightsail (moved up so jobs run with the PC off) | **next** |
+| 5. Backfill history (runs on the server) | todo |
+| 6. Model + backtest, one target at a time | todo |
+| 7. Issue + grade | todo |
+| 8. Streamlit dashboard behind nginx | todo |
+
+## Decisions already made
+- **Benchmark = ERCOT's day-ahead forecast.** That's ERCOT's newest posting before our issue time (10:00 CT on D-1):
+  - load: system total from the 7-day load forecast
+  - solar: STPPF
+  - wind: STWPF
+
+  It's snapshotted into `ercot_forecast_snapshot` at issue time. Day-Ahead *Market* prices are not the benchmark. A secondary, context-only benchmark is ERCOT's last forecast before each hour (`ercot_forecast_latest`).
+- **Weather inputs:**
+  - NOAA HRRR is the model input. Its archive lets backtests use real past forecasts.
+  - NWS forecasts are the fallback input for load only, since they have no turbine-height wind and no sunlight.
+  - NWS observations are for labels and analysis only.
+- **Locked rows are append-only, enforced by a database trigger** on `forecast` and `ercot_forecast_snapshot`. Row-level security is on for every table, so Supabase's public API can't touch them.
+- **Hosting:**
+  - Lightsail $7/mo (1 GB RAM + 2 GB swap) runs the worker and Streamlit as systemd services, behind nginx + Let's Encrypt.
+  - Supabase free Postgres holds all the data.
+  - Secrets live in `/etc/gridcast.env` on the server, never in the repo.
+- **Dashboard:** Streamlit first. Its SQL lives in `app/queries.py` so FastAPI + React can reuse it later.
+- **Storage budget (Supabase free tier = 500 MB):**
+  - Prices at hubs and load zones only.
+  - Only the 48 h horizon of NWS forecasts. Old NWS pulls are pruned, keeping the last pull before each issue time.
+  - HRRR keeps only the hours of the operating day each run covers.
+
+## Step 4: Lightsail deploy
+- `deploy/setup.sh` does the server install:
+  - uv, Python 3.12, nginx, certbot, and 2 GB of swap
+  - a `gridcast` user, the repo at `/opt/gridcast`, and `uv sync`
+  - the systemd units, then `alembic upgrade head`
+- Units: `gridcast-worker.service` runs `python -m pipeline.scheduler`. `gridcast-app.service` (Streamlit) is added in step 8.
+- The user creates the instance (Ubuntu LTS, $7 plan) and a static IP, and gives the server access to the repo. A deploy key is the simplest way for a private repo.
+- Checks:
+  - The worker is active after a reboot.
+  - `job_run` fills every 5 minutes and `job_gap` stays empty.
+
+## Step 5: Backfill (on the server, resumable)
+- **ERCOT from 2022-01-01**, using the ERCOT API with the key in `/etc/gridcast.env`:
+  - hourly load
+  - solar/wind actuals + HSL
+  - ERCOT forecast *vintages* for the backtest period. Store only the day-ahead posting per day in `ercot_forecast_snapshot` (source = `backfill`), not every posting.
+- **HRRR:** 6 months first, then extend to 2 years. One run per day: the latest extended run that would have been available before 10:00 CT, about 1 minute each.
+- Installed solar/wind capacity history goes into `renewable_capacity`.
+
+## Step 6: Model
+- **Baseline per target:** same hour last week, adjusted for weather. It's a permanent benchmark.
+- **LightGBM per target**, trained on HRRR forecasts:
+  - load: degree-hours, dewpoint by zone, hour, weekday, holidays
+  - solar: capacity factor from sunlight and cloud cover, plus sun position
+  - wind: capacity factor from 80 m wind speed and direction
+- `model.backtest --target X` walks forward through the history, comparing us vs ERCOT day-ahead vs the baseline on the same hours.
+
+## Step 7: Issue and grade
+- **`model.issue`:**
+  - It refuses to run if the day is already issued or 10:00 CT has passed.
+  - It uses only data pulled before the issue time.
+  - It writes our forecast, the baseline and the ERCOT snapshot in one transaction.
+- **`model.grade`** runs once every hour of the day has an actual.
+  - Load: MAPE and MAE.
+  - Solar and wind: MAE and MAE normalized by installed capacity.
+  - Don't change metrics without asking.
+- **Worker schedule:** issue at 09:15, retried at 09:30 and 09:45 (idempotent); grade hourly.
+
+## Step 8: Dashboard panels
+- Scorecard, daily and rolling 30-day, per target
+- Hourly chart: our forecast vs actual vs ERCOT's forecast
+- Curtailment estimate (HSL minus actual)
+- Negative-price hours, real-time and day-ahead
+- Cleanest hours to charge an EV, with the emission factors documented
+- Warning when data is stale, from `job_run`
+
+## Working locally (Windows)
+- Set `PYTHONUTF8=1`, because the herbie library prints emoji the Windows console can't display.
+- `uv` is in `~/.local/bin`.
