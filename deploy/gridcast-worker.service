@@ -1,0 +1,19 @@
+[Unit]
+Description=gridcast worker (ERCOT + weather ingest, forecasts, grading)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gridcast
+Group=gridcast
+WorkingDirectory=/opt/gridcast/app
+EnvironmentFile=/etc/gridcast.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/gridcast/.local/bin/uv run --frozen --no-dev python -m pipeline.scheduler
+Restart=always
+RestartSec=30
+# Stop runaway memory from taking the whole box down; swap absorbs short spikes.
+MemoryHigh=700M
+
+[Install]
+WantedBy=multi-user.target
