@@ -302,3 +302,39 @@ level, and our peak hour matches the actual one on 45% of days vs ERCOT's 61%.
 | Recent-misses correction (--feedback), walk-forward | 1.87% | -23 (-59 to +10) | not clear; on its active days (Mar 18-Dec 11) 1.78% -> 1.74%, -29 (-75 to +11); off |
 | Peak weighting (load/mean)^2 | 1.91% | +7 (-2 to +16) | no |
 | Peak weighting (load/mean)^4 | 1.96% | +25 (+4 to +47) | worse |
+
+### Load ideas vs v7, and lgbm-v8 (2026-12-13)
+Full-year 2026 backtest (optimistic: tuned on this period), MAE change vs v7 with 95%
+interval from 7-day block bootstrap.
+
+| Idea | Change | Verdict |
+|---|---|---|
+| Thermal smoothing (tsm3/12/24, enthalpy) in trees | -0.2 | no |
+| Cloud cover by weather zone | -4.3 | no |
+| Keep hour/weekday/holiday, drop weekend + day of year | +1.9 | no loss (cleanup candidate) |
+| Drop hour and weekday too | +45 | worse |
+| Enthalpy terms in ridge/curves | -3.3 | no |
+| Per-city feels-like (heat index, wet-bulb, RH, THI) in trees | -7.7 (-18.1 to +1.3) | not clear; Jun-Sep MAPE 1.677 vs 1.680 |
+| Heat-index curves in ridge/curves | +6.9 | no |
+| Sun x heat terms in ridge/curves | -4.0 (-17.9 to +8.8) | not clear; summer 6-9 PM bias -591 -> -563 |
+| Recency (lagged temps, prev-24h mean/max) in ridge/curves | -3.2 (-24.6 to +16.8) | no |
+| Train without likely 4CP hours (Jun-Sep top-5 weekday peaks, 14-19 CT) | +75.3 (+3.7 to +194) | worse; evening bias -581 -> -904 |
+| HRRR 10 m wind (load-weighted speed, u/v, chill) | -6.2 (-15.0 to +2.1) | not clear |
+| **Re-weight members per hour, inverse MSE, 28 days to D-2** | **-17.4 (-29.5 to -6.8)** | **better -> lgbm-v8** |
+| same, 60 days | -16.2 (-26.4 to -6.7) | better |
+| Least-squares weights (28/60 days) | -4.2 / -4.4 | not clear |
+| ML-Poly online aggregation | +9.5 | no |
+
+v8 vs v7 by quarter (MAE MW): Q1 1209 -> 1203, Q2 1184 -> 1160, Q3 1097 -> 1066,
+Q4 946 -> 941; 6-9 PM 1342 -> 1300. MAPE 1.90% -> 1.87%. Weights favour the curves and
+hybrid members (about 0.38/0.37/0.25 curves/hybrid/plain on average).
+Server dry run: all three targets, 5 min 43 s, 602 MB peak.
+
+**Weather check (Jun-Sep 2026, 10 airports, ~29,000 hours):** HRRR vs ERCOT's own zone
+temperature forecast (Grid Status, posting before issue), both minus observed:
+2-5 PM MAE 1.79 vs 1.22 C; 6-9 PM bias -0.77 vs +0.33; hours that reached >= 33 C
+bias -0.78 vs -0.17; daily high MAE 1.48 vs 1.00 C. Worst HRRR points: Corpus
+Christi -3.05 C, Houston (IAH) -1.28 C. HRRR is *not* too cool on hot afternoons it
+forecast clear (+0.29 C when it forecast >= 33 C), so the cool bias shows when the
+heat comes in above forecast. Next: bias-correct HRRR per point and hour from recent
+airport observations (public data). ERCOT's temperatures stay diagnostics only.
