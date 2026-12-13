@@ -170,6 +170,7 @@ def main() -> None:
         USE_ZONES = True
     if a.wind_regions:
         USE_WIND_REGIONS = True
+        features.USE_WIND_REGIONS = True
     if a.load_delta:
         train.LOAD_TARGET = "delta"
     if a.linear_tree:

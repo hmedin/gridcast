@@ -69,6 +69,10 @@ def plant_weights(plants: pd.DataFrame, target: str, day: date) -> pd.Series:
     return w / w.sum()
 
 
+# Per-region wind weather (only for the region models; backtest --wind-regions).
+USE_WIND_REGIONS = False
+
+
 def wind_region_of(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     """Approximate ERCOT wind region (NP4-742-CD) of each plant from its location."""
     lat, lon = np.asarray(lat, float), np.asarray(lon, float)
@@ -251,7 +255,7 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     run, wx = picked
     hours = operating_day_hours(day)
     weights = {t: plant_weights(h.plants, t, day) for t in ("wind", "solar")}
-    if target == "wind" and not h.plants.empty:
+    if target == "wind" and USE_WIND_REGIONS and not h.plants.empty:
         reg = wind_region_of(h.plants["lat"], h.plants["lon"])
         for r in np.unique(reg):
             weights[f"wind_{r}"] = plant_weights(h.plants[reg == r], "wind", day)
