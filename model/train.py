@@ -97,14 +97,42 @@ def to_mw(pred: np.ndarray | pd.Series, df: pd.DataFrame, target: str) -> pd.Ser
     return p.clip(lower=0) * df["cap"]
 
 
-def fit(train: pd.DataFrame, target: str):
+# Targets whose prediction gets a held-out bias correction (backtest --bias-correct).
+BIAS_CORRECT: set[str] = set()
+BIAS_DAYS = 30
+
+
+def _fit_model(rows: pd.DataFrame, target: str, cols: list[str]):
     import lightgbm as lgb
 
-    rows = train[train["yn"].notna()]
-    cols = feature_columns(target, list(rows.columns))
     w = recency_weights(rows, target)
     ds = lgb.Dataset(rows[cols], rows["yn"], weight=w, free_raw_data=False)
-    return lgb.train(PARAMS, ds, num_boost_round=ROUNDS), cols
+    return lgb.train(PARAMS, ds, num_boost_round=ROUNDS)
+
+
+def bias_line(pred: np.ndarray, actual: np.ndarray) -> tuple[float, float]:
+    """Least-squares (a, b) with actual - pred ~ a + b * pred: the miss, and how it
+    grows with the predicted level (e.g. too low at peaks)."""
+    if len(pred) < 48:
+        return 0.0, 0.0
+    b, a = np.polyfit(pred, actual - pred, 1)
+    return float(a), float(b)
+
+
+def fit(train: pd.DataFrame, target: str):
+    rows = train[train["yn"].notna()]
+    cols = feature_columns(target, list(rows.columns))
+    model = _fit_model(rows, target, cols)
+    if target not in BIAS_CORRECT:
+        return model, cols
+    # A copy trained without the newest BIAS_DAYS forecasts them; its misses on days
+    # it never saw (all with actuals known at issue time) set the correction.
+    cut = rows["day"].max() - timedelta(days=BIAS_DAYS)
+    early, late = rows[rows["day"] <= cut], rows[rows["day"] > cut]
+    if early["day"].nunique() < 60 or late.empty:
+        return model, cols
+    held = _fit_model(early, target, cols).predict(late[cols])
+    return model, cols, bias_line(held, late["yn"].to_numpy(float))
 
 
 def recency_weights(rows: pd.DataFrame, target: str) -> np.ndarray | None:
@@ -171,8 +199,12 @@ def predict_range(models_cols, df: pd.DataFrame, target: str) -> tuple[pd.Series
 
 
 def predict(model_cols, df: pd.DataFrame, target: str) -> pd.Series:
-    model, cols = model_cols
-    return to_mw(model.predict(df[cols]), df, target)
+    model, cols, *rest = model_cols
+    p = model.predict(df[cols])
+    if rest:  # held-out bias correction
+        a, b = rest[0]
+        p = p + a + b * p
+    return to_mw(p, df, target)
 
 
 def main() -> None:
@@ -189,7 +221,7 @@ def main() -> None:
     days = [first + timedelta(days=k) for k in range((last - first).days + 1)]
     h = load_history(get_engine(), first, last + timedelta(days=1))
     df = with_target(features.build(h, a.target, days, baselines.DRIVERS[a.target]), a.target)
-    model, cols = fit(df, a.target)
+    model, cols, *bias = fit(df, a.target)
     b = baselines.fit(df, a.target)
     ARTIFACTS_DIR.mkdir(exist_ok=True)
     model.save_model(str(ARTIFACTS_DIR / f"{a.target}.txt"))
@@ -199,6 +231,7 @@ def main() -> None:
         "trained_through": last.isoformat(),
         "train_days": int(df["day"].nunique()),
         "features": cols,
+        "bias_line": list(bias[0]) if bias else None,
         "baseline_coef": [float(x) for x in b],
         "trained_at": datetime.now(CT).isoformat(timespec="seconds"),
     }

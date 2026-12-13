@@ -139,6 +139,9 @@ def main() -> None:
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
+        "--bias-correct", action="store_true", help="correct the target by its held-out bias"
+    )
+    p.add_argument(
         "--ecmwf-open", action="store_true", help="add ECMWF open-data wind drivers (e_*)"
     )
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
@@ -159,6 +162,8 @@ def main() -> None:
         model_data.EXTRA_SOURCES.add("nbmgrid")
     if a.heat:
         features.USE_HEAT = True
+    if a.bias_correct:
+        train.BIAS_CORRECT.add(a.target)
     if a.ecmwf or a.ecmwf_open:
         features.USE_ECMWF = True
         model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"

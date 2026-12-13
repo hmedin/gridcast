@@ -373,3 +373,13 @@ def test_heat_features_use_only_the_days_run_and_look_back_24h():
     f = heat_features(pd.DataFrame(rows), run, hours)
     assert f["t_prev24"].iloc[0] == pytest.approx(20.0)  # the 24 hours before the day
     assert f["t_prev24"].max() < 99  # never the other run
+
+
+def test_bias_line_recovers_a_level_dependent_miss():
+    from model.train import bias_line
+
+    pred = np.linspace(0.5, 1.5, 200)
+    actual = pred + 0.02 + 0.1 * pred  # misses more at high predictions
+    a, b = bias_line(pred, actual)
+    assert a == pytest.approx(0.02) and b == pytest.approx(0.1)
+    assert bias_line(pred[:10], actual[:10]) == (0.0, 0.0)  # too few hours: no correction
