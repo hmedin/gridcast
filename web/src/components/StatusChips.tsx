@@ -18,7 +18,7 @@ export function StatusChips() {
       ))}
       <span className={`chip ${data.open_gaps ? 'warn' : 'good'}`}>
         <span className="dot" aria-hidden>{data.open_gaps ? '!' : '✓'}</span>
-        {data.open_gaps ? `${data.open_gaps} data gaps (2 days)` : 'No data gaps'}
+        {data.open_gaps ? `${data.open_gaps} failed pull${data.open_gaps > 1 ? 's' : ''} in the last 48 h` : 'No failed pulls'}
       </span>
     </div>
   )

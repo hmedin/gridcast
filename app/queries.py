@@ -40,8 +40,10 @@ def open_gaps(engine: Engine) -> int:
     return int(
         _df(
             engine,
-            "SELECT count(*) AS n FROM job_gap "
-            "WHERE resolved_at IS NULL AND logged_at > now() - interval '2 days'",
+            # Live jobs only: a backfill gap is a hole in old history, not a
+            # problem with today's data.
+            "SELECT count(*) AS n FROM job_gap WHERE resolved_at IS NULL "
+            "AND job <> 'backfill' AND logged_at > now() - interval '2 days'",
         )["n"].iloc[0]
     )
 
