@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import pandas as pd
 from sqlalchemy import Engine, text
 
+from pipeline import archive
 from pipeline.config import issue_time, operating_day_hours
 from pipeline.weather import HRRR_AVAILABLE_AFTER
 
@@ -58,15 +59,10 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         ),
         "interval_start",
     )
+    # HRRR history lives partly in the bucket archive, partly in Postgres
+    weather = archive.read(engine, "weather_forecast", a, b, "source = :source", source="hrrr")
     weather = _utc(
-        _q(
-            engine,
-            f"SELECT run_time, point, valid_time, {', '.join(WEATHER_VARS)} "
-            "FROM weather_forecast WHERE source = 'hrrr' "
-            "AND valid_time >= :a AND valid_time < :b",
-            a=a,
-            b=b,
-        ),
+        weather.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
         "run_time",
         "valid_time",
     )

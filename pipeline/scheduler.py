@@ -52,7 +52,25 @@ def build_scheduler() -> BlockingScheduler:
         id="weather_pre_issue",
         misfire_grace_time=600,
     )
+    # Nightly: move whole months older than 90 days to the bucket archive. Logged
+    # as a job run so a failure shows up as a gap, never crashes the worker.
+    sched.add_job(
+        lambda: _archive(engine),
+        CronTrigger(hour=3, minute=40, timezone=CT),
+        id="archive_nightly",
+        misfire_grace_time=3600,
+    )
     return sched
+
+
+def _archive(engine) -> None:
+    from datetime import UTC, datetime
+
+    from pipeline import archive
+    from pipeline.jobs import job_run
+
+    with job_run(engine, "archive_nightly"):
+        archive.run(engine, datetime.now(UTC).date(), vacuum=True)
 
 
 def main() -> None:

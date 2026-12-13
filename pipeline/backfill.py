@@ -15,6 +15,7 @@ Parts (each can be skipped):
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
@@ -35,7 +36,7 @@ from db.models import (
 )
 from db.session import get_engine
 from db.upsert import dedupe, upsert
-from pipeline import ercot, weather
+from pipeline import archive, ercot, weather
 from pipeline import ercot_history as eh
 from pipeline import fuel_mix_history as fmh
 from pipeline.config import CT, TARGETS, UTC, issue_time, operating_day_hours
@@ -242,18 +243,28 @@ def hrrr_day(day: date) -> tuple[date, datetime, list[dict]]:
 
 
 def stored_hrrr_runs_between(engine: Engine, start: date, end: date) -> set[datetime]:
+    """HRRR runs already stored for these days, in Postgres or in the bucket archive."""
+    a = operating_day_hours(start - timedelta(days=2))[0]
+    b = operating_day_hours(end)[0]
     with engine.connect() as conn:
         rows = conn.execute(
             text(
                 "SELECT DISTINCT run_time FROM weather_forecast WHERE source = 'hrrr' "
                 "AND run_time >= :a AND run_time < :b"
             ),
-            {
-                "a": operating_day_hours(start - timedelta(days=2))[0],
-                "b": operating_day_hours(end)[0],
-            },
+            {"a": a, "b": b},
         ).scalars()
-        return {r.astimezone(UTC) for r in rows}
+        runs = {r.astimezone(UTC) for r in rows}
+    if os.environ.get("ARCHIVE_BUCKET"):
+        cold = archive.read_archive("weather_forecast", a, b + timedelta(days=2))
+        if len(cold):
+            cold = cold[
+                (cold["source"] == "hrrr") & (cold["run_time"] >= a) & (cold["run_time"] < b)
+            ]
+            runs |= {
+                pd.Timestamp(r).to_pydatetime().astimezone(UTC) for r in cold["run_time"].unique()
+            }
+    return runs
 
 
 def live_weather_running(engine: Engine) -> bool:

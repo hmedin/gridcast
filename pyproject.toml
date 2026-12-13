@@ -31,6 +31,7 @@ dependencies = [
     "openpyxl>=3.1", # reads ERCOT's yearly fuel-mix spreadsheet (history for the EV panel)
     "fastapi>=0.115",  # JSON API for the React dashboard (reuses app/queries.py)
     "uvicorn>=0.30",  # serves the API behind nginx
+    "boto3>=1.35",  # reads/writes the Parquet history archive in the Lightsail (S3) bucket
 ]
 
 [dependency-groups]
