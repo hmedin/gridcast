@@ -138,3 +138,67 @@ def test_hub_prices_in_fixed_order_with_change():
     assert [h["code"] for h in out] == ["HB_HUBAVG", "HB_WEST"]
     assert out[0]["change"] == 2.5 and out[1]["change"] is None
     assert out[0]["name"] == "Texas average"
+
+
+def test_net_load_stitches_actual_to_forecast():
+    t0 = pd.Timestamp("2026-12-12 12:00", tz="UTC")
+    past = pd.date_range(t0, periods=2, freq="h")
+    ahead = pd.date_range(t0 + pd.Timedelta(hours=2), periods=4, freq="h")
+    load = pd.Series([50_000.0, 52_000.0], index=past)
+    solar = pd.Series([10_000.0, 8_000.0], index=past)
+    wind = pd.Series([5_000.0, 6_000.0], index=past)
+    fc = pd.DataFrame(
+        {
+            "load": [53_000.0, 55_000.0, 58_000.0, 57_000.0],
+            "solar": [5_000.0, 1_000.0, 0.0, 0.0],
+            "wind": [6_000.0, 6_000.0, 5_000.0, 7_000.0],
+        },
+        index=ahead,
+    )
+    out = service.net_load(load, solar, wind, fc, t0 + pd.Timedelta(minutes=90))
+    nets = [r["net"] for r in out["rows"]]
+    fcs = [r["net_fc"] for r in out["rows"]]
+    assert nets[:2] == [35_000.0, 38_000.0] and nets[2] is None
+    assert fcs[1] == 38_000.0  # forecast line starts where the actual line ends
+    assert fcs[2:] == [42_000.0, 48_000.0, 53_000.0, 50_000.0]
+    assert out["ahead"]["max_mw"] == 53_000.0
+    assert out["ahead"]["ramp_3h_mw"] == 8_000.0  # 42k -> 50k over 3 hours
+
+
+def test_ercot_errors_sign_and_hour_profile():
+    idx = pd.date_range("2026-07-15 05:00", periods=4, freq="h", tz="UTC")  # midnight-3 AM CDT
+    df = pd.DataFrame(
+        {"actual": [100.0, 200.0, None, 400.0], "ercot": [150.0, 150.0, 300.0, 400.0]},
+        index=idx,
+    )
+    out = service.ercot_errors(df)
+    assert [r["err"] for r in out["rows"]] == [50.0, -50.0, 0.0]
+    assert out["bias_mw"] == 0.0 and round(out["mae_mw"], 6) == round(100 / 3, 6)
+    assert [b["hod"] for b in out["by_hour"]] == [0, 1, 3]
+    assert out["by_hour"][0]["label"] == "12 AM"
+
+
+def test_reserve_state_thresholds():
+    assert service.reserve_state(2499) == "emergency"
+    assert service.reserve_state(2500) == "tight"
+    assert service.reserve_state(5999) == "tight"
+    assert service.reserve_state(6000) == "normal"
+    assert service.reserve_state(None) is None
+
+
+def test_grid_conditions_latest_and_spare():
+    t = pd.Timestamp("2026-12-13 01:30", tz="UTC")
+    df = pd.DataFrame(
+        {
+            "interval_start": [t - pd.Timedelta(minutes=5), t],
+            "prc_mw": [9000.0, 14469.0],
+            "frequency_hz": [60.0, 59.995],
+            "capacity_mw": [74000.0, 74909.0],
+            "demand_mw": [51000.0, 51746.0],
+        }
+    )
+    out = service.grid_conditions(df)
+    assert out["latest"]["state"] == "normal"
+    assert out["latest"]["spare_mw"] == 23163.0
+    assert out["latest"]["min_48h_mw"] == 9000.0
+    assert len(out["rows"]) == 2

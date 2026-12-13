@@ -86,6 +86,34 @@ export interface Now {
 
 export interface PriceTrace { location: string; now: string; rows: { t: string; rt: number | null; da: number | null }[] }
 
+export interface NetLoad {
+  now: string
+  ahead: { min_mw: number; min_at: string; max_mw: number; max_at: string; ramp_3h_mw: number | null } | null
+  rows: { hour: string; load: number | null; net: number | null; load_fc: number | null; net_fc: number | null }[]
+}
+
+export interface ErcotErrors {
+  target: Target
+  days: number
+  rows: { hour: string; err: number }[]
+  by_hour: { hod: number; label: string; bias: number; mae: number }[]
+  bias_mw: number | null
+  mae_mw: number | null
+}
+
+export interface GridConditions {
+  latest: {
+    at: string
+    prc_mw: number | null
+    state: 'normal' | 'tight' | 'emergency' | null
+    frequency_hz: number | null
+    spare_mw: number | null
+    min_48h_mw: number | null
+  } | null
+  rows: { t: string; prc_mw: number | null; frequency_hz: number | null }[]
+  thresholds: { eea1: number; tight: number }
+}
+
 export interface ApiState<T> { data: T | null; error: string | null; loading: boolean }
 
 /** GET a JSON endpoint; refetches when the URL changes. */

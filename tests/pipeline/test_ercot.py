@@ -104,3 +104,23 @@ def test_load_forecast_drops_hours_already_started():
     rows = load_forecast_rows(df)
     assert [r["forecast_mw"] for r in rows] == [61000.0]
     assert rows[0]["target"] == "load"
+
+
+def test_grid_conditions_row_floors_to_5_minutes_in_utc():
+    from pipeline.ercot import grid_conditions_row
+
+    t = pd.Timestamp("2026-12-12 19:32:05", tz="America/Chicago")
+    monitor = pd.DataFrame({"Time": [t], "PRC": [14469]})
+    cond = pd.DataFrame(
+        {
+            "Time": [t],
+            "Current Frequency": [59.995],
+            "Current System Inertia": [243478],
+            "Total System Capacity excluding Ancillary Services": [74909],
+            "Actual System Demand": [51746],
+        }
+    )
+    (row,) = grid_conditions_row(monitor, cond)
+    assert row["interval_start"] == pd.Timestamp("2026-12-13 01:30", tz="UTC")
+    assert row["prc_mw"] == 14469.0 and row["frequency_hz"] == 59.995
+    assert grid_conditions_row(monitor.iloc[0:0], cond) == []

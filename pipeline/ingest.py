@@ -4,7 +4,7 @@
     uv run python -m pipeline.ingest --hourly   # hourly settled load + day-ahead prices
 
 5-minute: real-time load, fuel mix, real-time prices, solar/wind actuals + HSL
-(curtailment) and ERCOT's latest load/solar/wind forecasts.
+(curtailment), ERCOT's latest load/solar/wind forecasts, and reserves (PRC) + frequency.
 Hourly: ERCOT's hourly actual load (used for grading) and day-ahead prices, which
 only change once a day, so polling them every 5 minutes would be wasted work.
 """
@@ -21,6 +21,7 @@ from sqlalchemy import Engine
 from db.models import (
     ErcotForecastLatest,
     ErcotFuelMix,
+    ErcotGridConditions,
     ErcotLoad,
     ErcotRenewables,
     ErcotSpp,
@@ -97,6 +98,13 @@ def run_5min(engine: Engine, now_utc: datetime | None = None) -> None:
                 problems,
                 _renewables_step(engine, target),
             )
+        run_step(
+            engine,
+            "ingest_5min",
+            "grid_conditions",
+            problems,
+            _writer(engine, ErcotGridConditions, ercot.fetch_grid_conditions),
+        )
         run_step(
             engine,
             "ingest_5min",

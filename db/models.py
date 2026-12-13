@@ -56,6 +56,23 @@ class ErcotFuelMix(Base):
     pulled_at: Mapped[datetime] = _pulled_at()
 
 
+class ErcotGridConditions(Base):
+    """ERCOT's real-time reserves and frequency, sampled every 5 minutes.
+
+    ERCOT publishes these only as a current snapshot (no history), so the series
+    starts when we began recording.
+    """
+
+    __tablename__ = "ercot_grid_conditions"
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    prc_mw: Mapped[float | None] = mapped_column(Float)  # Physical Responsive Capability
+    frequency_hz: Mapped[float | None] = mapped_column(Float)
+    inertia_mw_s: Mapped[float | None] = mapped_column(Float)
+    capacity_mw: Mapped[float | None] = mapped_column(Float)  # excluding ancillary services
+    demand_mw: Mapped[float | None] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
 class ErcotSpp(Base):
     """Settlement point prices at hubs and load zones only. market is 'RT' (15-min) or 'DA'."""
 

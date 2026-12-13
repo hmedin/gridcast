@@ -302,3 +302,108 @@ def hub_prices(df: pd.DataFrame) -> list[dict]:
             }
         )
     return out
+
+
+def net_load(
+    load: pd.Series, solar: pd.Series, wind: pd.Series, fc: pd.DataFrame, now: datetime
+) -> dict:
+    """Hourly net load (load minus solar and wind): actual for past hours,
+    ERCOT's latest forecast for hours still ahead."""
+    actual = pd.DataFrame({"load": load, "solar": solar, "wind": wind}).dropna()
+    actual["net"] = actual["load"] - actual["solar"] - actual["wind"]
+    ahead = pd.DataFrame(index=fc.index)
+    if {"load", "solar", "wind"} <= set(fc.columns):
+        ahead["net_fc"] = fc["load"] - fc["solar"] - fc["wind"]
+        ahead["load_fc"] = fc["load"]
+    out = pd.DataFrame(index=actual.index.union(ahead.index).sort_values())
+    out["load"] = actual["load"]
+    out["net"] = actual["net"]
+    out["load_fc"] = ahead.get("load_fc")
+    out["net_fc"] = ahead.get("net_fc")
+    # stitch the two so the lines meet at "now"
+    if len(actual) and len(ahead):
+        last = actual.index.max()
+        out.loc[last, "net_fc"] = actual.loc[last, "net"]
+        out.loc[last, "load_fc"] = actual.loc[last, "load"]
+    summary = None
+    fut = out["net_fc"].dropna()
+    fut = fut[fut.index > (actual.index.max() if len(actual) else pd.Timestamp(now))]
+    if len(fut):
+        lo_t, hi_t = fut.idxmin(), fut.idxmax()
+        summary = {
+            "min_mw": clean(fut.min()),
+            "min_at": clean(lo_t.tz_convert(CT_TZ)),
+            "max_mw": clean(fut.max()),
+            "max_at": clean(hi_t.tz_convert(CT_TZ)),
+            # steepest 3-hour rise ahead: what gas and batteries must ramp up to cover
+            "ramp_3h_mw": clean(fut.diff(3).max()) if len(fut) > 3 else None,
+        }
+    out.index = out.index.tz_convert(CT_TZ)
+    return {
+        "now": clean(pd.Timestamp(now).tz_convert(CT_TZ)),
+        "ahead": summary,
+        "rows": records(out.rename_axis("hour").reset_index()),
+    }
+
+
+def ercot_errors(df: pd.DataFrame) -> dict:
+    """ERCOT day-ahead error (forecast minus actual, MW) per hour, plus the average
+    miss by hour of day. Positive = ERCOT forecast too high."""
+    d = df.dropna(subset=["actual", "ercot"]).copy()
+    if d.empty:
+        return {"rows": [], "by_hour": [], "bias_mw": None, "mae_mw": None}
+    d["err"] = d["ercot"] - d["actual"]
+    local = d.index.tz_convert(CT_TZ)
+    d["hod"] = local.hour
+    by = d.groupby("hod")["err"].agg(bias="mean", mae=lambda s: s.abs().mean()).reset_index()
+    by["label"] = [pd.Timestamp(2026, 1, 1, h).strftime("%I %p").lstrip("0") for h in by["hod"]]
+    rows = d[["err"]].copy()
+    rows.index = local
+    return {
+        "rows": records(rows.rename_axis("hour").reset_index()),
+        "by_hour": records(by),
+        "bias_mw": clean(d["err"].mean()),
+        "mae_mw": clean(d["err"].abs().mean()),
+    }
+
+
+# ERCOT declares an Energy Emergency Alert (level 1) when reserves (PRC) fall below
+# 2,500 MW; it starts asking for conservation somewhat above that. We call anything
+# under 6,000 MW "tight" as an early-warning band of our own.
+PRC_EEA1_MW = 2500.0
+PRC_TIGHT_MW = 6000.0
+
+
+def reserve_state(prc: float | None) -> str | None:
+    if prc is None:
+        return None
+    if prc < PRC_EEA1_MW:
+        return "emergency"
+    return "tight" if prc < PRC_TIGHT_MW else "normal"
+
+
+def grid_conditions(df: pd.DataFrame) -> dict:
+    if df.empty:
+        return {
+            "latest": None,
+            "rows": [],
+            "thresholds": {"eea1": PRC_EEA1_MW, "tight": PRC_TIGHT_MW},
+        }
+    last = df.iloc[-1]
+    prc = clean(last["prc_mw"])
+    out = df.set_index("interval_start")[["prc_mw", "frequency_hz"]]
+    out.index = out.index.tz_convert(CT_TZ)
+    return {
+        "latest": {
+            "at": clean(last["interval_start"].tz_convert(CT_TZ)),
+            "prc_mw": prc,
+            "state": reserve_state(prc),
+            "frequency_hz": clean(last["frequency_hz"]),
+            "spare_mw": clean(last["capacity_mw"] - last["demand_mw"])
+            if pd.notna(last["capacity_mw"]) and pd.notna(last["demand_mw"])
+            else None,
+            "min_48h_mw": clean(df["prc_mw"].min()),
+        },
+        "rows": records(out.rename_axis("t").reset_index()),
+        "thresholds": {"eea1": PRC_EEA1_MW, "tight": PRC_TIGHT_MW},
+    }

@@ -1,6 +1,9 @@
 import { Curtailment } from './components/Curtailment'
 import { DayAhead } from './components/DayAhead'
+import { ErcotErrors } from './components/ErcotErrors'
 import { EvHours } from './components/EvHours'
+import { GridTightness } from './components/GridTightness'
+import { NetLoad } from './components/NetLoad'
 import { Prices } from './components/Prices'
 import { RightNow } from './components/RightNow'
 import { StatusChips } from './components/StatusChips'
@@ -18,7 +21,10 @@ export default function App() {
         <StatusChips />
       </header>
       <RightNow />
+      <NetLoad />
+      <GridTightness />
       <DayAhead />
+      <ErcotErrors />
       <EvHours />
       <Prices />
       <Curtailment />

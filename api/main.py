@@ -118,6 +118,39 @@ def forecast_range(target: Target = "load", days: int = Query(7, ge=2, le=31)) -
     return {"target": target, "start": start.isoformat(), "end": end.isoformat(), **out}
 
 
+@app.get("/api/net-load")
+@cached
+def net_load(hours_back: int = Query(48, ge=12, le=168)) -> dict:
+    from pipeline.config import operating_day_hours
+
+    e = engine()
+    now = datetime.now(UTC)
+    start = now - timedelta(hours=hours_back)
+    end = operating_day_hours(today() + timedelta(days=1))[-1] + timedelta(hours=1)
+    return service.net_load(
+        queries.load_hourly_live(e, start, end),
+        queries.actuals(e, "solar", start, end),
+        queries.actuals(e, "wind", start, end),
+        queries.ercot_latest_forecasts(e, now, end),
+        now,
+    )
+
+
+@app.get("/api/ercot-errors")
+@cached
+def ercot_errors(target: Target = "solar", days: int = Query(30, ge=3, le=60)) -> dict:
+    end = today()
+    start = end - timedelta(days=days)
+    df = queries.forecast_range(engine(), target, start, end)
+    return {"target": target, "days": days, **service.ercot_errors(df)}
+
+
+@app.get("/api/grid-conditions")
+@cached
+def grid_conditions(hours: int = Query(48, ge=6, le=336)) -> dict:
+    return service.grid_conditions(queries.grid_conditions(engine(), hours))
+
+
 @app.get("/api/now")
 @cached
 def now() -> dict:

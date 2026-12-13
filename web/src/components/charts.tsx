@@ -138,6 +138,7 @@ export function TimeChart(props: {
   height?: number
   now?: string | null
   zeroLine?: boolean
+  refLines?: { y: number; label: string }[]
   stacked?: boolean
   yFormat?: (v: number) => string
   footer?: ReactNode
@@ -171,6 +172,10 @@ export function TimeChart(props: {
         content={(p) => <Tip {...p} kinds={kinds} format={props.format} title={(l) => fullFmt.format(Number(l))} />}
       />
       {props.zeroLine && <ReferenceLine y={0} stroke={t.ink2} strokeDasharray="2 3" />}
+      {props.refLines?.map((r) => (
+        <ReferenceLine key={r.label} y={r.y} stroke={t.ink2} strokeDasharray="4 4"
+          label={{ value: r.label, position: 'insideBottomLeft', fill: t.ink2, fontSize: 11 }} />
+      ))}
       {nowMs && xs.length > 0 && nowMs > xs[0] && nowMs < xs[xs.length - 1] && (
         <ReferenceLine x={nowMs} stroke={t.ink2} strokeDasharray="3 3"
           label={{ value: 'now', position: 'insideTopRight', fill: t.ink2, fontSize: 11 }} />
@@ -218,10 +223,12 @@ export function BarsChart(props: {
   tipTitle?: (v: string) => string
   highlight?: (row: Row) => boolean
   height?: number
+  zeroLine?: boolean
+  color?: string
 }) {
   const t = useChartTheme()
   const mobile = useIsMobile()
-  const base = props.highlight ? t.barMuted : t.bar
+  const base = props.color ?? (props.highlight ? t.barMuted : t.bar)
   const kinds = { [props.y]: { color: t.bar, kind: 'bar' as MarkKind, name: props.name } }
   return (
     <ResponsiveContainer width="100%" height={props.height ?? (mobile ? 190 : 220)}>
@@ -238,6 +245,7 @@ export function BarsChart(props: {
               title={(l) => (props.tipTitle ?? props.xFormat ?? String)(String(l))} />
           )}
         />
+        {props.zeroLine && <ReferenceLine y={0} stroke={t.ink2} />}
         <Bar dataKey={props.y} name={props.name} radius={[4, 4, 0, 0]} isAnimationActive={false}>
           {props.data.map((r, i) => (
             <Cell key={i} fill={props.highlight?.(r) ? t.barStrong : base} />

@@ -29,6 +29,22 @@ export function RightNow() {
               <Kpi label="Carbon (est.)" value={l?.kg_per_mwh != null ? `${fmtNum(l.kg_per_mwh)} kg/MWh` : 'n/a'} sub="CO₂ per MWh generated" />
             </div>
             <TimeChart data={data.mix} x="t" series={series} stacked format={(v) => `${fmtNum(v)} MW`} />
+            <h3 style={{ marginTop: 18 }}>Batteries</h3>
+            <p className="note" style={{ margin: '-4px 0 6px' }}>
+              Discharging (supplying the grid) above zero, charging below. They typically charge on midday solar and discharge into the evening peak.
+            </p>
+            <TimeChart
+              data={data.mix.map((r) => {
+                const v = Number(r.power_storage ?? 0)
+                return { t: r.t, discharge: v > 0 ? v : 0, charge: v < 0 ? v : 0 }
+              })}
+              x="t" stacked zeroLine height={170}
+              format={(v) => `${fmtNum(Math.abs(v))} MW`}
+              series={[
+                { key: 'discharge', name: 'Discharging', color: t.fuel.power_storage, kind: 'area' },
+                { key: 'charge', name: 'Charging', color: t.bar, kind: 'area' },
+              ]}
+            />
             {data.hubs.length > 0 && (
               <>
                 <h3 style={{ marginTop: 18 }}>Real-time prices by hub <span className="note" style={{ fontWeight: 400 }}>($/MWh, {timeOf(data.hubs[0].at)})</span></h3>

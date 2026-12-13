@@ -136,6 +136,39 @@ def load_forecast_rows(df: pd.DataFrame) -> list[Row]:
 # --- Fetchers --------------------------------------------------------------
 
 
+def _num(v) -> float | None:
+    return None if v is None or pd.isna(v) else float(v)
+
+
+def grid_conditions_row(monitor: pd.DataFrame, conditions: pd.DataFrame) -> list[Row]:
+    """One row from ERCOT's capacity monitor (PRC) and system conditions snapshots.
+
+    The two are published separately a few seconds apart; the row is stamped with the
+    capacity monitor's time, floored to 5 minutes so re-pulls within a slot upsert."""
+    if monitor.empty:
+        return []
+    m = monitor.iloc[-1]
+    c = conditions.iloc[-1] if len(conditions) else pd.Series(dtype=object)
+    t = pd.Timestamp(m["Time"]).tz_convert("UTC").floor("5min")
+    return [
+        {
+            "interval_start": t.to_pydatetime(),
+            "prc_mw": _num(m.get("PRC")),
+            "frequency_hz": _num(c.get("Current Frequency")),
+            "inertia_mw_s": _num(c.get("Current System Inertia")),
+            "capacity_mw": _num(c.get("Total System Capacity excluding Ancillary Services")),
+            "demand_mw": _num(c.get("Actual System Demand")),
+        }
+    ]
+
+
+def fetch_grid_conditions() -> list[Row]:
+    e = _client()
+    return grid_conditions_row(
+        e.get_system_as_capacity_monitor("latest"), e.get_real_time_system_conditions("latest")
+    )
+
+
 def fetch_load_5min(day: date | str = "today") -> list[Row]:
     return load_rows(_client().get_load(day), resolution_min=5)
 

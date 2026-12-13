@@ -307,3 +307,45 @@ def hub_prices(engine: Engine) -> pd.DataFrame:
         ) x WHERE rn <= 2
         """,
     )
+
+
+def load_hourly_live(engine: Engine, start, end) -> pd.Series:
+    """Hourly mean of the 5-minute system load in [start, end), by UTC hour start.
+
+    The settled hourly series lags; this one is current to the last 5 minutes."""
+    df = _df(
+        engine,
+        "SELECT date_trunc('hour', interval_start) AS h, avg(load_mw) AS mw FROM ercot_load "
+        "WHERE resolution_min = 5 AND interval_start >= :a AND interval_start < :b "
+        "GROUP BY 1",
+        a=start,
+        b=end,
+    )
+    return df.set_index(pd.to_datetime(df["h"], utc=True))["mw"]
+
+
+def ercot_latest_forecasts(engine: Engine, start, end) -> pd.DataFrame:
+    """ERCOT's most recent forecast per target for hours in [start, end), wide by target."""
+    df = _df(
+        engine,
+        "SELECT target, interval_start, forecast_mw FROM ercot_forecast_latest "
+        "WHERE interval_start >= :a AND interval_start < :b",
+        a=start,
+        b=end,
+    )
+    if df.empty:
+        return pd.DataFrame(columns=["load", "solar", "wind"])
+    df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return df.pivot_table(index="interval_start", columns="target", values="forecast_mw")
+
+
+def grid_conditions(engine: Engine, hours: int = 48) -> pd.DataFrame:
+    df = _df(
+        engine,
+        "SELECT interval_start, prc_mw, frequency_hz, capacity_mw, demand_mw "
+        "FROM ercot_grid_conditions WHERE interval_start > now() - make_interval(hours => :h) "
+        "ORDER BY interval_start",
+        h=hours,
+    )
+    df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return df
