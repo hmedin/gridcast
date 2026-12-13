@@ -22,7 +22,7 @@ port 443 open in the Lightsail firewall. Then:
 ```
 ssh -i ~/.ssh/gridcast-lightsail.pem ubuntu@52.203.79.120 "sudo bash /opt/gridcast/app/deploy/setup-web.sh"
 ```
-Streamlit listens on localhost only; nginx serves it over HTTPS (certbot renews automatically).
+nginx serves the React build (web/dist) and proxies /api to the FastAPI service on localhost:8001, over HTTPS (certbot renews automatically). update.sh rebuilds the React app on every deploy.
 
 ## Updating
 ```
