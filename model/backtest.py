@@ -67,7 +67,7 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
         if rmodels:
             res["gridcast"] = wind_regions.predict(rmodels, test, h.wind_region)
         if rng is not None:
-            res["p10"], res["p90"] = train.predict_range(rng, test, target)
+            res["p10"], res["p90"] = train.predict_range(rng, test, target, model)
         res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
         res["ercot"] = ercot.reindex(test.index)
         res["cap"] = test["cap"]
@@ -148,6 +148,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
         "args": vars(args),
         "switches": {
             "BALANCE_TARGETS": sorted(train.BALANCE_TARGETS),
+            "LOAD_HYBRID": train.LOAD_HYBRID,
             "USE_WIND_REGIONS": features.USE_WIND_REGIONS,
             "USE_REGION_HSL": wind_regions.USE_REGION_HSL,
             "HALF_LIFE_DAYS": train.HALF_LIFE_DAYS,
@@ -198,6 +199,7 @@ def main() -> None:
         "--balance", action="store_true", help="solar/wind: the other source's and demand drivers"
     )
     p.add_argument("--no-balance", action="store_true", help="drop the balance features (as v3)")
+    p.add_argument("--load-hybrid", action="store_true", help="load: blend with ridge+trend hybrid")
     p.add_argument("--no-ecmwf", action="store_true", help="drop ECMWF wind (as lgbm-v2)")
     p.add_argument(
         "--no-wind-regions", action="store_true", help="statewide wind model (as lgbm-v2)"
@@ -241,6 +243,8 @@ def main() -> None:
         features.USE_HEAT = True
     if a.balance:
         train.BALANCE_TARGETS = train.BALANCE_TARGETS | {a.target}
+    if a.load_hybrid:
+        train.LOAD_HYBRID = True
     if a.no_balance:
         train.BALANCE_TARGETS = train.BALANCE_TARGETS - {a.target}
     if a.bias_correct:

@@ -151,7 +151,7 @@ def forecast_rows(
             pred = rpred
         else:
             notes.append("wind: regional models incomplete, used the statewide model")
-    lo, hi = train.predict_range(rng, test, target)
+    lo, hi = train.predict_range(rng, test, target, model)
     base = train.to_mw(baselines.predict(test, target, b), test, target)
     wx = weather_runs(test)
     rows = []

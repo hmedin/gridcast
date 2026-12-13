@@ -48,6 +48,9 @@ TRAIN_WINDOW = timedelta(days=365)
 # Only our own weather forecasts, nothing from ERCOT. Backtest switch --balance.
 # v4: solar only (wind's full-year gain didn't hold on the 2025-11/12 holdout).
 BALANCE_TARGETS: set[str] = {"solar"}
+# Load as the average of the plain model and a ridge + LightGBM-residual hybrid with
+# a time trend (model.load_hybrid). Backtest switch --load-hybrid.
+LOAD_HYBRID = False
 BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 # v4: grid-balance features for solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
@@ -117,11 +120,11 @@ BIAS_CORRECT: set[str] = set()
 BIAS_DAYS = 30
 
 
-def _fit_model(rows: pd.DataFrame, target: str, cols: list[str]):
+def _fit_model(rows: pd.DataFrame, target: str, cols: list[str], init_score=None):
     import lightgbm as lgb
 
     w = recency_weights(rows, target)
-    ds = lgb.Dataset(rows[cols], rows["yn"], weight=w, free_raw_data=False)
+    ds = lgb.Dataset(rows[cols], rows["yn"], weight=w, init_score=init_score, free_raw_data=False)
     return lgb.train(PARAMS, ds, num_boost_round=ROUNDS)
 
 
@@ -138,6 +141,13 @@ def fit(train: pd.DataFrame, target: str):
     rows = train[train["yn"].notna()]
     cols = feature_columns(target, list(rows.columns))
     model = _fit_model(rows, target, cols)
+    if target == "load" and LOAD_HYBRID and rows["cap"].isna().all():
+        from model import load_hybrid
+
+        blend = load_hybrid.fit(
+            rows, cols, model, lambda r, c, init: _fit_model(r, target, c, init_score=init)
+        )
+        return blend, cols
     if target not in BIAS_CORRECT:
         return model, cols
     # A copy trained without the newest BIAS_DAYS forecasts them; its misses on days
@@ -202,12 +212,18 @@ def fit_range(train: pd.DataFrame, target: str, calib_days: int = 30):
     return models, cols, scale
 
 
-def predict_range(models_cols, df: pd.DataFrame, target: str) -> tuple[pd.Series, pd.Series]:
+def predict_range(
+    models_cols, df: pd.DataFrame, target: str, point=None
+) -> tuple[pd.Series, pd.Series]:
     """(p10, p90) in MW. The two models are fitted separately and can cross on a few
-    hours, so each pair is sorted, then stretched by the calibrated scale."""
+    hours, so each pair is sorted, then stretched by the calibrated scale. ``point``:
+    the fitted point model; a load blend moves the range with its forecast."""
     models, cols, *rest = models_cols
     scale = rest[0] if rest else 0.0
     a, b = (m.predict(df[cols]) for m in models)
+    if point is not None and hasattr(point[0], "shift"):
+        move = point[0].shift(df)
+        a, b = a + move, b + move
     lo, hi = np.minimum(a, b), np.maximum(a, b)
     pad = scale * (hi - lo + 0.05 * np.median(hi - lo) + 1e-9)
     return to_mw(lo - pad, df, target), to_mw(hi + pad, df, target)
@@ -215,7 +231,7 @@ def predict_range(models_cols, df: pd.DataFrame, target: str) -> tuple[pd.Series
 
 def predict(model_cols, df: pd.DataFrame, target: str) -> pd.Series:
     model, cols, *rest = model_cols
-    p = model.predict(df[cols])
+    p = model.predict(df) if hasattr(model, "shift") else model.predict(df[cols])
     if rest:  # held-out bias correction
         a, b = rest[0]
         p = p + a + b * p
@@ -239,7 +255,7 @@ def main() -> None:
     model, cols, *bias = fit(df, a.target)
     b = baselines.fit(df, a.target)
     ARTIFACTS_DIR.mkdir(exist_ok=True)
-    model.save_model(str(ARTIFACTS_DIR / f"{a.target}.txt"))
+    getattr(model, "plain", model).save_model(str(ARTIFACTS_DIR / f"{a.target}.txt"))
     meta = {
         "target": a.target,
         "version": VERSION,
