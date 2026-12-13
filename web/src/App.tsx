@@ -4,6 +4,7 @@ import { ErcotErrors } from './components/ErcotErrors'
 import { EvHours } from './components/EvHours'
 import { GridTightness } from './components/GridTightness'
 import { NetLoad } from './components/NetLoad'
+import { Outlook } from './components/Outlook'
 import { Prices } from './components/Prices'
 import { RightNow } from './components/RightNow'
 import { StatusChips } from './components/StatusChips'
@@ -20,6 +21,7 @@ export default function App() {
         </p>
         <StatusChips />
       </header>
+      <Outlook />
       <RightNow />
       <NetLoad />
       <GridTightness />

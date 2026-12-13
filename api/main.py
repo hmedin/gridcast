@@ -169,6 +169,64 @@ def grid_conditions(hours: int = Query(48, ge=6, le=336)) -> dict:
     return service.grid_conditions(queries.grid_conditions(engine(), hours))
 
 
+@app.get("/api/explain")
+@cached
+def explain(target: Target = "load", days: int = Query(7, ge=1, le=31)) -> dict:
+    """Why ERCOT's day-ahead forecast missed, one line per recent complete day."""
+    from model import explain as ex
+    from pipeline.config import operating_day_hours
+
+    e = engine()
+    end = today() - timedelta(days=1)
+    start = end - timedelta(days=days - 1)
+    df = queries.forecast_range(e, target, start, end)
+    obs = (
+        queries.obs_temps_hourly(
+            e, df.index.min() - timedelta(hours=1), df.index.max() + timedelta(hours=2)
+        )
+        if target == "load"
+        else None
+    )
+    out = []
+    for d in sorted({start + timedelta(days=k) for k in range(days)}, reverse=True):
+        hours = operating_day_hours(d)
+        day_df = df.reindex(hours)
+        if day_df["actual"].notna().sum() < len(hours) - 1:
+            continue  # actuals not complete yet
+        if target == "load":
+            res = ex.explain_load(day_df, None)
+            if res and obs is not None and not obs.empty:
+                t = pd.Timestamp(res["hour"]).tz_convert("UTC")
+                window = pd.date_range(t - timedelta(hours=1), t + timedelta(hours=1), freq="h")
+                temps = queries.hrrr_temps_for_day(e, d)
+                surprise = ex.temperature_surprise(temps, obs, window) if not temps.empty else None
+                res = ex.explain_load(day_df, surprise)
+        else:
+            res = ex.explain_renewable(day_df, target)
+        if res:
+            out.append({"day": d.isoformat(), **{k: service.clean(v) for k, v in res.items()}})
+    return {"target": target, "days": out}
+
+
+@app.get("/api/outlook")
+@cached
+def outlook() -> dict:
+    """Plain-English outlook for tomorrow from ERCOT's forecasts and day-ahead prices."""
+    from model import outlook as ol
+    from pipeline.config import operating_day_hours
+
+    e = engine()
+    day = today() + timedelta(days=1)
+    hours = operating_day_hours(day)
+    end = hours[-1] + timedelta(hours=1)
+    fc = queries.ercot_latest_forecasts(e, hours[0], end)
+    da = queries.da_prices(e, hours[0], end)
+    out = ol.build(fc, da)
+    out["day"] = day.isoformat()
+    out["prices_published"] = bool(len(da))
+    return out
+
+
 @app.get("/api/now")
 @cached
 def now() -> dict:

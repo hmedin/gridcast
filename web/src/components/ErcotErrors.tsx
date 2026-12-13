@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BASIS_LABEL, TARGETS, TARGET_LABEL, qs, useApi, type Basis, type ErcotErrors as EE, type Target } from '../api'
-import { fmtNum } from '../format'
+import { fmtLongDay, fmtNum } from '../format'
 import { useChartTheme } from '../theme'
 import { BarsChart, TimeChart } from './charts'
 import { Kpi, Loadable, Panel, Toggle } from './ui'
@@ -13,6 +13,7 @@ export function ErcotErrors() {
   const [basisPick, setBasis] = useState<Basis>('output')
   const basis: Basis = target === 'load' ? 'output' : basisPick
   const { data, loading, error } = useApi<EE>(`/api/ercot-errors?${qs({ target, days: 30, basis })}`)
+  const why = useApi<{ days: { day: string; text: string }[] }>(`/api/explain?${qs({ target, days: 7 })}`)
   const worst = data?.by_hour.length ? data.by_hour.reduce((a, b) => (b.mae > a.mae ? b : a)) : null
   return (
     <Panel id="ercot-errors" title="Where ERCOT's forecast misses"
@@ -32,6 +33,14 @@ export function ErcotErrors() {
                 sub={data.bias_mw == null ? undefined : data.bias_mw >= 0 ? 'forecast runs high on average' : 'forecast runs low on average'} />
               <Kpi label="Hardest hour" value={worst ? worst.label : 'n/a'} sub={worst ? `misses by ${fmtNum(worst.mae)} MW on average` : undefined} />
             </div>
+            {why.data && why.data.days.length > 0 && (
+              <>
+                <h3>Why it missed, recent days</h3>
+                <ul className="outlook">
+                  {why.data.days.map((d) => <li key={d.day}><b>{fmtLongDay(d.day)}:</b> {d.text}</li>)}
+                </ul>
+              </>
+            )}
             <h3>Average miss by hour of day</h3>
             <BarsChart data={data.by_hour} x="label" y="bias" name="Average forecast minus actual" zeroLine
               format={signed} height={200} />

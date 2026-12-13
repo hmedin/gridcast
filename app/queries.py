@@ -368,3 +368,57 @@ def grid_conditions(engine: Engine, hours: int = 48) -> pd.DataFrame:
     )
     df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
     return df
+
+
+def hrrr_temps_for_day(engine: Engine, day: date) -> pd.DataFrame:
+    """Temperature (°C) from the HRRR run a live forecast for ``day`` would have used:
+    the newest run posted before issue time that covers every hour. Index UTC hour,
+    columns point name. Empty if no such run is stored."""
+    from pipeline.config import issue_time
+    from pipeline.weather import HRRR_AVAILABLE_AFTER
+
+    hours = operating_day_hours(day)
+    df = _df(
+        engine,
+        "SELECT run_time, point, valid_time, temp_c FROM weather_forecast "
+        "WHERE source = 'hrrr' AND valid_time >= :a AND valid_time < :b AND run_time <= :cut",
+        a=hours[0],
+        b=hours[-1] + pd.Timedelta(hours=1),
+        cut=pd.Timestamp(issue_time(day)) - HRRR_AVAILABLE_AFTER,
+    )
+    if df.empty:
+        return pd.DataFrame()
+    for c in ("run_time", "valid_time"):
+        df[c] = pd.to_datetime(df[c], utc=True)
+    cover = df.groupby("run_time")["valid_time"].nunique()
+    full = cover[cover == len(hours)]
+    if full.empty:
+        return pd.DataFrame()
+    run = df[df["run_time"] == full.index.max()]
+    return run.pivot_table(index="valid_time", columns="point", values="temp_c")
+
+
+def obs_temps_hourly(engine: Engine, start, end) -> pd.DataFrame:
+    """Observed temperature (°C), hourly mean per NWS station. Index UTC hour."""
+    df = _df(
+        engine,
+        "SELECT station, date_trunc('hour', obs_time) AS h, avg(temp_c) AS t FROM weather_obs "
+        "WHERE obs_time >= :a AND obs_time < :b AND temp_c IS NOT NULL GROUP BY 1, 2",
+        a=start,
+        b=end,
+    )
+    if df.empty:
+        return pd.DataFrame()
+    df["h"] = pd.to_datetime(df["h"], utc=True)
+    return df.pivot_table(index="h", columns="station", values="t")
+
+
+def da_prices(engine: Engine, start, end) -> pd.DataFrame:
+    """Day-ahead prices at every stored location for hours in [start, end)."""
+    return _df(
+        engine,
+        "SELECT location, interval_start, price FROM ercot_spp "
+        "WHERE market = 'DA' AND interval_start >= :a AND interval_start < :b",
+        a=start,
+        b=end,
+    )

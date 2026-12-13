@@ -159,3 +159,5 @@ footer { margin-top: 36px; font-size: 12px; color: var(--ink-3); line-height: 1.
 @media (max-width: 720px) { .kpis.three-up { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .field select { min-width: 0; flex: 1 1 auto; }
 @media (max-width: 720px) { .field { width: 100%; } }
+.outlook { margin: 0 0 8px; padding-left: 18px; line-height: 1.6; font-size: 14px; }
+.outlook li { margin-bottom: 4px; }
