@@ -1,13 +1,15 @@
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import {
   Area,
   AreaChart,
   Bar,
   BarChart,
+  Brush,
   CartesianGrid,
   Cell,
   Line,
   LineChart,
+  ReferenceArea,
   ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
@@ -41,14 +43,50 @@ function Swatch({ color, kind }: { color: string; kind: MarkKind }) {
   )
 }
 
-export function Legend({ items }: { items: LegendItem[] }) {
+export function Legend({ items, hidden, onToggle }: {
+  items: (LegendItem & { key?: string })[]
+  hidden?: Set<string>
+  onToggle?: (key: string) => void
+}) {
+  if (!onToggle)
+    return (
+      <div className="legend" role="list">
+        {items.map((i) => (
+          <span className="item" role="listitem" key={i.name}><Swatch color={i.color} kind={i.kind} />{i.name}</span>
+        ))}
+      </div>
+    )
   return (
-    <div className="legend" role="list">
-      {items.map((i) => (
-        <span className="item" role="listitem" key={i.name}><Swatch color={i.color} kind={i.kind} />{i.name}</span>
-      ))}
+    <div className="legend">
+      {items.map((i) => {
+        const off = hidden?.has(i.key ?? i.name) ?? false
+        return (
+          <button type="button" className={`item toggle ${off ? 'off' : ''}`} key={i.name} aria-pressed={!off}
+            title={off ? `Show ${i.name}` : `Hide ${i.name}`} onClick={() => onToggle(i.key ?? i.name)}>
+            <Swatch color={i.color} kind={i.kind} />{i.name}
+          </button>
+        )
+      })}
     </div>
   )
+}
+
+/** Save what a chart shows as a CSV file (timestamps in UTC, values as plotted). */
+function downloadCsv(rows: { __x: number }[], series: { key: string; name: string }[], name: string) {
+  const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
+  const lines = [
+    ['time_utc', ...series.map((s) => s.name)].map(q).join(','),
+    ...rows.map((r) => [new Date(r.__x).toISOString(), ...series.map((s) => {
+      const v = get(r, s.key)
+      return v == null ? '' : String(v)
+    })].join(',')),
+  ]
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `gridcast-${name}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 /* ---------- tooltip ---------- */
@@ -147,23 +185,91 @@ export function TimeChart(props: {
   yDomain?: [number | string | ((v: number) => number), number | string | ((v: number) => number)]
   yTicks?: number[]
   footer?: ReactNode
+  /** File name for the CSV download. */
+  csvName?: string
 }) {
   const t = useChartTheme()
   const mobile = useIsMobile()
   const rows = props.data.map((r) => ({ ...r, __x: Date.parse(String(get(r, props.x))) }))
-  const xs = rows.map((r) => r.__x)
+  const allXs = rows.map((r) => r.__x)
+  // Zoom window as row indices; drag on the plot or move the slider to set it.
+  const [win, setWin] = useState<[number, number] | null>(null)
+  const [brushKey, setBrushKey] = useState(0)
+  const [drag, setDrag] = useState<{ a: number; b: number } | null>(null)
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set())
+  const w = win && win[1] < rows.length && win[0] < win[1] ? win : null
+  const zoomed = w != null && (w[0] > 0 || w[1] < rows.length - 1)
+  const xs = w ? allXs.slice(w[0], w[1] + 1) : allXs
+  const resetZoom = () => {
+    setWin(null)
+    setBrushKey((k) => k + 1)
+  }
+  const toggle = (key: string) =>
+    setHidden((h) => {
+      const n = new Set(h)
+      if (n.has(key)) n.delete(key)
+      else n.add(key)
+      return n
+    })
+  // Drag-to-zoom reads the pointer directly (not the chart's delayed events): pixel x
+  // inside the plot area maps linearly onto the visible time range.
+  const box = useRef<HTMLDivElement>(null)
+  const xAt = (clientX: number, clientY: number, mustBeInside: boolean): number | null => {
+    const grid = box.current?.querySelector('.recharts-cartesian-grid')
+    if (!grid || xs.length < 2) return null
+    const r = grid.getBoundingClientRect()
+    if (mustBeInside && (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom)) return null
+    const f = Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+    return xs[0] + f * (xs[xs.length - 1] - xs[0])
+  }
+  const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return
+    const x = xAt(e.clientX, e.clientY, true)
+    if (x != null) setDrag({ a: x, b: x })
+  }
+  const onPointerMove = (e: RPointerEvent<HTMLDivElement>) => {
+    if (!drag) return
+    const x = xAt(e.clientX, e.clientY, false)
+    if (x != null) setDrag({ ...drag, b: x })
+  }
+  const finishDrag = () => {
+    if (drag) {
+      const lo = Math.min(drag.a, drag.b)
+      const hi = Math.max(drag.a, drag.b)
+      const i0 = allXs.findIndex((x) => x >= lo)
+      let i1 = -1
+      for (let i = allXs.length - 1; i >= 0; i--) if (allXs[i] <= hi) { i1 = i; break }
+      if (i0 >= 0 && i1 - i0 >= 2 && hi - lo > 0.015 * (xs[xs.length - 1] - xs[0])) {
+        setWin([i0, i1])
+        setBrushKey((k) => k + 1)
+      }
+    }
+    setDrag(null)
+  }
+  // A release outside the plot (or one the chart never sees) still ends the drag.
+  useEffect(() => {
+    if (!drag) return
+    window.addEventListener('pointerup', finishDrag)
+    return () => window.removeEventListener('pointerup', finishDrag)
+  })
+  const brushable = rows.length > 24
   const shown = props.series.filter((s) => rows.some((r) => get(r, s.key) != null))
   const ticks = timeTicks(xs, mobile)
   const spanH = xs.length ? (xs[xs.length - 1] - xs[0]) / 3.6e6 : 0
   const daily = spanH > 24 * 20
+  const kindOf = (s: TimeSeries) => (s.kind === 'step' ? 'line' : s.kind) as MarkKind
   const kinds = Object.fromEntries(
-    shown.map((s) => [s.key, { color: s.color, kind: (s.kind === 'step' ? 'line' : s.kind) as MarkKind, name: s.name }]),
+    shown.filter((s) => !hidden.has(s.key)).map((s) => [s.key, { color: s.color, kind: kindOf(s), name: s.name }]),
   )
+  const lo = xs[0] ?? 0
+  const hi = xs[xs.length - 1] ?? 0
+  const marks = props.marks?.filter((m) => { const x = Date.parse(m.x); return x >= lo && x <= hi })
   const nowMs = props.now ? Date.parse(props.now) : null
   const height = props.height ?? (mobile ? 230 : 290)
   const common = {
     data: rows,
     margin: { top: 10, right: mobile ? 6 : 12, bottom: 0, left: 0 },
+    style: { cursor: drag ? 'col-resize' : 'crosshair', userSelect: 'none' as const },
   }
   const axes = (
     <>
@@ -182,7 +288,7 @@ export function TimeChart(props: {
         <ReferenceLine key={r.label} y={r.y} stroke={t.ink2} strokeDasharray="4 4"
           label={{ value: r.label, position: 'insideBottomLeft', fill: t.ink2, fontSize: 11 }} />
       ))}
-      {props.marks?.map((m) => (
+      {marks?.map((m) => (
         <ReferenceDot key={m.label} x={Date.parse(m.x)} y={m.y} r={4} fill={t.ink} stroke={t.panel} strokeWidth={2}
           ifOverflow="extendDomain"
           label={{ value: m.label, position: 'top', fill: t.ink, fontSize: 11, fontWeight: 600, offset: 8 }} />
@@ -191,17 +297,43 @@ export function TimeChart(props: {
         <ReferenceLine x={nowMs} stroke={t.ink2} strokeDasharray="3 3"
           label={{ value: 'now', position: 'insideTopRight', fill: t.ink2, fontSize: 11 }} />
       )}
+      {drag && drag.a !== drag.b && (
+        <ReferenceArea x1={Math.min(drag.a, drag.b)} x2={Math.max(drag.a, drag.b)} fill={t.ink2} fillOpacity={0.15}
+          stroke={t.ink2} strokeOpacity={0.4} />
+      )}
+      {brushable && (
+        <Brush key={brushKey} dataKey="__x" height={mobile ? 26 : 22} travellerWidth={mobile ? 12 : 8}
+          stroke={t.axis} fill={t.panel} startIndex={w?.[0] ?? 0} endIndex={w?.[1] ?? rows.length - 1}
+          tickFormatter={(v: number) => (daily ? dayFmt.format(v) : `${dayFmt.format(v)} ${shortHour(v)}`)}
+          onChange={(r) => {
+            if (r.startIndex != null && r.endIndex != null) setWin([r.startIndex, r.endIndex])
+          }} />
+      )}
     </>
   )
   return (
-    <div>
-      <Legend items={shown.map((s) => ({ name: s.name, color: s.color, kind: kinds[s.key].kind }))} />
-      <ResponsiveContainer width="100%" height={height}>
+    <div className="chart" ref={box} onDoubleClick={zoomed ? resetZoom : undefined}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove}>
+      <div className="chart-top">
+        <Legend items={shown.map((s) => ({ key: s.key, name: s.name, color: s.color, kind: kindOf(s) }))}
+          hidden={hidden} onToggle={shown.length > 1 ? toggle : undefined} />
+        <div className="chart-tools">
+          {zoomed
+            ? <button type="button" className="tool" onClick={resetZoom}>Reset zoom</button>
+            : !mobile && <span className="tool-hint">Drag to zoom</span>}
+          <button type="button" className="tool" title="Download this chart's data as CSV"
+            onClick={() => downloadCsv(w ? rows.slice(w[0], w[1] + 1) : rows, shown, props.csvName ?? 'chart')}>
+            CSV
+          </button>
+        </div>
+      </div>
+      <ResponsiveContainer width="100%" height={height + (brushable ? 30 : 0)}>
         {props.stacked ? (
           <AreaChart {...common} stackOffset="sign">
             {axes}
             {shown.map((s) => (
               <Area key={s.key} dataKey={s.key} name={s.name} stackId="a" type="monotone" stroke={s.color}
+                hide={hidden.has(s.key)}
                 strokeWidth={0} fill={s.color} fillOpacity={0.9} isAnimationActive={false} />
             ))}
           </AreaChart>
@@ -210,6 +342,7 @@ export function TimeChart(props: {
             {axes}
             {shown.map((s) => (
               <Line key={s.key} dataKey={s.key} name={s.name} stroke={s.color} isAnimationActive={false}
+                hide={hidden.has(s.key)}
                 type={s.kind === 'step' ? 'stepAfter' : 'monotone'} strokeWidth={s.width ?? 2}
                 strokeDasharray={s.kind === 'dash' ? '5 4' : undefined} dot={false} connectNulls={false}
                 activeDot={{ r: 4, stroke: t.panel, strokeWidth: 2 }} />

@@ -1,52 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
 
-/** Copies a link to this panel, including the current view (query string). */
-function CopyLink({ id }: { id: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'shown'>('idle')
-  const copy = async () => {
-    const path = `${window.location.pathname}${window.location.search}#${id}`
-    // Put the link in the address bar either way, so it can be seen and copied by hand.
-    window.history.replaceState(null, '', path)
-    const url = `${window.location.origin}${path}`
-    // The async clipboard API can hang waiting on a permission, so give it a moment,
-    // then fall back to the older copy command, which works on any user click.
-    let ok = false
-    try {
-      ok = await Promise.race([
-        navigator.clipboard.writeText(url).then(() => true),
-        new Promise<boolean>((r) => window.setTimeout(() => r(false), 700)),
-      ])
-    } catch {
-      ok = false
-    }
-    if (!ok) {
-      const ta = document.createElement('textarea')
-      ta.value = url
-      ta.setAttribute('readonly', '')
-      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0'
-      document.body.appendChild(ta)
-      ta.select()
-      try { ok = document.execCommand('copy') } catch { ok = false }
-      ta.remove()
-    }
-    setState(ok ? 'copied' : 'shown')
-    window.setTimeout(() => setState('idle'), 2500)
-  }
-  return (
-    <button type="button" className={`copy-link ${state}`} onClick={copy}
-      title="Copy a link to this chart, with your current selections">
-      <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.2"
-        strokeLinecap="round" strokeLinejoin="round">
-        <path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5" />
-        <path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5" />
-      </svg>
-      <span aria-live="polite">
-        {state === 'copied' ? 'Link copied' : state === 'shown' ? 'Link in address bar' : 'Copy link'}
-      </span>
-    </button>
-  )
-}
-
 /** A dashboard panel. ``desc`` is one short line; longer explanations go in ``info``,
  * behind an "About this chart" disclosure, so the page stays scannable. */
 export function Panel(props: {
@@ -71,7 +24,6 @@ export function Panel(props: {
         </div>
         <div className="panel-actions">
           {props.action}
-          {props.id && <CopyLink id={props.id} />}
         </div>
       </div>
       {props.children}

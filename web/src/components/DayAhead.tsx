@@ -56,7 +56,7 @@ export function DayAhead() {
       <Loadable loading={fr.loading} error={fr.error} empty={!fr.data?.rows.some((r) => r.actual != null || r.ercot != null)} height={300}>
         {fr.data && (
           <TimeChart data={fr.data.rows} x="hour" now={fr.data.now} height={300} format={(v) => fmtGW(v, 2)} yFormat={axisGW}
-            marks={annotations(fr.data, days)}
+            marks={annotations(fr.data, days)} csvName={`forecast-${target}-${days}d`}
             series={[
               { key: 'actual', name: target === 'load' ? 'Actual' : 'Delivered', color: t.ink, kind: 'line', width: 2 },
               ...(target !== 'load'
