@@ -33,6 +33,9 @@ PARAMS = {
     "seed": 7,
 }
 ROUNDS = 600
+# 80% range: separate models for the 10th and 90th percentile (quantile loss).
+RANGE_QUANTILES = (0.1, 0.9)
+RANGE_ROUNDS = 300
 TRAIN_WINDOW = timedelta(days=365)
 VERSION = "lgbm-v1"
 
@@ -75,6 +78,60 @@ def fit(train: pd.DataFrame, target: str):
     cols = feature_columns(target, list(rows.columns))
     ds = lgb.Dataset(rows[cols], rows["yn"], free_raw_data=False)
     return lgb.train(PARAMS, ds, num_boost_round=ROUNDS), cols
+
+
+def conformal_scale(y, lo, hi, target_coverage: float = 0.8) -> float:
+    """How much to stretch each hour's range so ``target_coverage`` of held-out
+    actuals fall inside (normalized conformalized quantile regression).
+
+    Each hour scores how far the actual fell outside its range, relative to that
+    range's width; the stretch is the matching quantile of those scores. Scaling by
+    width keeps ranges that should be near zero (solar at night) near zero."""
+    y, lo, hi = (np.asarray(v, dtype=float) for v in (y, lo, hi))
+    width = hi - lo
+    eps = 0.05 * float(np.nanmedian(width)) + 1e-9
+    score = np.maximum(lo - y, y - hi) / (width + eps)
+    ok = np.isfinite(score)
+    if not ok.any():
+        return 0.0
+    n = int(ok.sum())
+    q = min(1.0, np.ceil((n + 1) * target_coverage) / n)
+    return float(np.quantile(score[ok], q))
+
+
+def fit_range(train: pd.DataFrame, target: str, calib_days: int = 30):
+    """Two quantile models giving an 80% range, calibrated on the last
+    ``calib_days`` of the training window (which those models don't see)."""
+    import lightgbm as lgb
+
+    rows = train[train["yn"].notna()]
+    cols = feature_columns(target, list(rows.columns))
+    cut = rows["day"].max() - timedelta(days=calib_days)
+    fit_rows, cal = rows[rows["day"] <= cut], rows[rows["day"] > cut]
+    if len(cal) == 0 or len(fit_rows) == 0:
+        fit_rows, cal = rows, rows.iloc[0:0]
+    ds = lgb.Dataset(fit_rows[cols], fit_rows["yn"], free_raw_data=False)
+    models = [
+        lgb.train({**PARAMS, "objective": "quantile", "alpha": q}, ds, num_boost_round=RANGE_ROUNDS)
+        for q in RANGE_QUANTILES
+    ]
+    scale = 0.0
+    if len(cal):
+        lo, hi = (m.predict(cal[cols]) for m in models)
+        lo, hi = np.minimum(lo, hi), np.maximum(lo, hi)
+        scale = conformal_scale(cal["yn"], lo, hi)
+    return models, cols, scale
+
+
+def predict_range(models_cols, df: pd.DataFrame, target: str) -> tuple[pd.Series, pd.Series]:
+    """(p10, p90) in MW. The two models are fitted separately and can cross on a few
+    hours, so each pair is sorted, then stretched by the calibrated scale."""
+    models, cols, *rest = models_cols
+    scale = rest[0] if rest else 0.0
+    a, b = (m.predict(df[cols]) for m in models)
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    pad = scale * (hi - lo + 0.05 * np.median(hi - lo) + 1e-9)
+    return to_mw(lo - pad, df, target), to_mw(hi + pad, df, target)
 
 
 def predict(model_cols, df: pd.DataFrame, target: str) -> pd.Series:

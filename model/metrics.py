@@ -60,3 +60,14 @@ def potential(actual: pd.Series, hsl: pd.Series) -> pd.Series:
     back to actual."""
     a, h = actual.align(hsl)
     return pd.concat([a, h], axis=1).max(axis=1, skipna=True).where(a.notna() | h.notna())
+
+
+def coverage(actual: pd.Series, lo: pd.Series, hi: pd.Series) -> float:
+    """Share of hours (%) whose actual fell inside [lo, hi]. For an 80% range the
+    target is about 80: much lower means the range is too narrow, much higher too
+    wide. An extra measure next to MAPE/MAE, never a replacement."""
+    ok = actual.notna() & lo.notna() & hi.notna()
+    if not ok.any():
+        return float("nan")
+    a, low, high = actual[ok], lo[ok], hi[ok]
+    return float(100 * ((a >= low) & (a <= high)).mean())

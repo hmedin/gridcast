@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from model import baselines, features, train
-from model.metrics import mae, mape, potential
+from model.metrics import coverage, mae, mape, potential
 from pipeline.config import CT, DATA_DIR
 
 MIN_TRAIN_DAYS = 60
@@ -41,10 +41,12 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
             if tr["day"].nunique() < MIN_TRAIN_DAYS:
                 continue
             model, b, trained_for = train.fit(tr, target), baselines.fit(tr, target), d
+            rng = train.fit_range(tr, target)
         res = pd.DataFrame(index=test.index)
         res["day"] = d
         res["actual"] = test["y"]
         res["gridcast"] = train.predict(model, test, target)
+        res["p10"], res["p90"] = train.predict_range(rng, test, target)
         res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
         res["ercot"] = ercot.reindex(test.index)
         res["cap"] = test["cap"]
@@ -80,6 +82,11 @@ def summary(res: pd.DataFrame, target: str) -> pd.DataFrame:
     s = pd.DataFrame(rows).set_index("forecaster")
     s.attrs["days"] = len(daily)
     s.attrs["hours"] = len(common)
+    if "p10" in common:
+        s.attrs["range80_coverage_%"] = round(
+            coverage(common["actual"], common["p10"], common["p90"]), 1
+        )
+        s.attrs["range80_mean_width_MW"] = round(float((common["p90"] - common["p10"]).mean()), 0)
     s.attrs["days_beating_ercot"] = int((daily["gridcast"] <= daily["ercot"]).sum())
     roll = daily.rolling(30).mean().dropna()
     s.attrs["rolling30_windows_won"] = (
@@ -118,6 +125,11 @@ def main() -> None:
     print(s.round(2).to_string())
     print(f"days gridcast <= ERCOT: {s.attrs['days_beating_ercot']}/{s.attrs['days']}")
     print(f"rolling 30-day windows won: {s.attrs['rolling30_windows_won']}")
+    if "range80_coverage_%" in s.attrs:
+        print(
+            f"80% range: actual inside {s.attrs['range80_coverage_%']}% of hours "
+            f"(aim ~80), average width {s.attrs['range80_mean_width_MW']:,.0f} MW"
+        )
 
 
 if __name__ == "__main__":
