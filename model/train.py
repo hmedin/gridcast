@@ -52,11 +52,12 @@ BALANCE_TARGETS: set[str] = {"solar"}
 # a time trend (model.load_hybrid). v5. Backtest switches --load-hybrid / --no-load-hybrid.
 LOAD_HYBRID = True
 BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
+# v7: load averages plain LightGBM, per-hour curves and the hybrid (2026-12-13);
 # v6: NBM grid drivers for solar (2026-12-13); v5: load blend with a ridge+trend
 # hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v6"
+VERSION = "lgbm-v7"
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:
@@ -69,7 +70,8 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
         weather += pref("heat_")  # with t_prev24 (via "t_"), only when features.USE_HEAT
         weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
-        return CALENDAR + weather + lags + [c for c in LOAD_EXTRA if c in columns]
+        out = CALENDAR + weather + lags + [c for c in LOAD_EXTRA if c in columns]
+        return [c for c in out if not dropped(c)]
     if target == "solar":
         cols = (
             ["hour", "doy_sin", "doy_cos", "sun_elev"]
@@ -121,7 +123,22 @@ def to_mw(pred: np.ndarray | pd.Series, df: pd.DataFrame, target: str) -> pd.Ser
 BIAS_CORRECT: set[str] = set()
 # held-out bias per 4-hour block of the day instead of one line (backtest --bias-by-hour)
 BIAS_BY_HOUR = False
-LOAD_EXTRA: list[str] = []  # experiment: e.g. ["sun_elev"] (backtest --load-sun)
+LOAD_EXTRA: list[str] = []
+# Experiment (backtest --load-drop): input groups left out of the load models.
+LOAD_DROP: set[str] = set()  # of {"stations", "lags", "season"}
+
+
+def dropped(c: str) -> bool:
+    if "stations" in LOAD_DROP and c.startswith(("t_", "td_")) and c not in ("t_w", "td_w"):
+        return True  # single-city temperatures/dewpoints; weighted averages stay
+    if "lags" in LOAD_DROP and c in ("y_lag48", "y_lag168"):
+        return True
+    return "season" in LOAD_DROP and c in (
+        "doy_sin",
+        "doy_cos",
+    )  # experiment: e.g. ["sun_elev"] (backtest --load-sun)
+
+
 BIAS_DAYS = 30
 
 
@@ -136,8 +153,9 @@ def _fit_model(rows: pd.DataFrame, target: str, cols: list[str], init_score=None
 # Experiment (backtest --load-monotone): load may only rise with degree-hours, so the
 # trees keep climbing at peak heat instead of flattening.
 LOAD_MONOTONE = False
-# L1 can't take monotone constraints; Huber with a 1 MW threshold is L1 in practice
-# for load errors of hundreds of MW. LOAD_HUBER alone is the control run.
+# L1 can't take monotone constraints, so the constrained run uses squared error (L2);
+# LOAD_HUBER (L2 alone, name kept for old run records) is its control. Huber with a
+# 1 MW threshold underfit badly: gradients capped at 1 MW per step (7.8% MAPE).
 LOAD_HUBER = False
 MONO_UP = ("cdh", "hdh", "nbm_cdh", "nbm_hdh", "g_cdh", "g_hdh", "e_cdh", "e_hdh")
 
@@ -145,7 +163,7 @@ MONO_UP = ("cdh", "hdh", "nbm_cdh", "nbm_hdh", "g_cdh", "g_hdh", "e_cdh", "e_hdh
 def params_for(target: str, cols: list[str]) -> dict:
     if target != "load" or not (LOAD_MONOTONE or LOAD_HUBER):
         return PARAMS
-    p = {**PARAMS, "objective": "huber", "alpha": 1.0}
+    p = {**PARAMS, "objective": "regression"}
     if LOAD_MONOTONE:
         p["monotone_constraints"] = [1 if c in MONO_UP else 0 for c in cols]
     return p

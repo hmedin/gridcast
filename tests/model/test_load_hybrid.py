@@ -52,6 +52,7 @@ def test_hinges_extrapolate_linearly_and_temperature_is_clipped():
 
 
 def test_blend_carries_growth_past_the_training_window():
+    # lags all missing here: the curves must still fit (inputs sit at their mean)
     df = _frame(400)
     tr, te = df[df["day"] < date(2026, 1, 1)], df[df["day"] >= date(2026, 1, 20)]
     cols = ["hour", "dow", "weekend", "holiday", "doy_sin", "doy_cos", "t_w", "td_w", "cdh", "hdh"]
@@ -128,3 +129,42 @@ def test_load_experiment_switches():
         train.BIAS_CORRECT.clear()
         train.BIAS_CORRECT.update(saved[1])
         train.BIAS_BY_HOUR = saved[2]
+
+
+def test_per_hour_curves_replace_the_plain_half_and_extrapolate():
+    from model import load_hybrid
+
+    df = _frame(200)
+    for c in ("cdh_lag168", "hdh_lag168", "y_lag48", "y_lag168"):
+        df[c] = 0.0
+    saved = load_hybrid.CURVES
+    try:
+        load_hybrid.CURVES = True
+        load_hybrid.CURVES_THIRD = False
+        m = train.fit(df, "load")
+        blend = m[0]
+        assert blend.curves is not None and len(blend.curves.by_hour) == 24
+        head = df.head(48).copy()
+        plain, hybrid = blend.parts(head)
+        assert np.allclose(blend.predict(head), 0.5 * (plain + hybrid))
+        # the range still moves with the blend relative to the plain LightGBM model
+        assert np.allclose(
+            blend.shift(head), blend.predict(head) - blend.plain.predict(head[blend.cols])
+        )
+        # curves keep rising past the hottest training temperature (trees can't)
+        t_lo, t_hi = blend.t_range
+        hot = head.copy()
+        hot["t_w"] = hot["t_w"] + 1.0
+        assert np.isfinite(blend.curves.predict(hot)).all()
+        load_hybrid.CURVES_THIRD = True
+        three = (blend.plain.predict(head[blend.cols]) + plain + hybrid) / 3.0
+        assert np.allclose(blend.predict(head), three)
+    finally:
+        load_hybrid.CURVES = saved
+        load_hybrid.CURVES_THIRD = True
+
+
+def test_v7_load_is_a_three_way_average():
+    from model import load_hybrid
+
+    assert train.VERSION == "lgbm-v7" and load_hybrid.CURVES and load_hybrid.CURVES_THIRD

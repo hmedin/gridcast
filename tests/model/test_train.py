@@ -76,7 +76,7 @@ def test_v4_uses_balance_for_solar_only():
 def test_v6_nbm_grid_only_for_solar():
     from model import data, features
 
-    assert train.VERSION == "lgbm-v6"
+    assert train.VERSION >= "lgbm-v6"
     assert features.USE_NBM_GRID and features.NBM_GRID_TARGETS == {"solar"}
     assert "nbmgrid" in data.EXTRA_SOURCES
 
@@ -88,7 +88,21 @@ def test_load_monotone_constrains_only_degree_hours():
     try:
         train.LOAD_MONOTONE = True
         p = train.params_for("load", cols)
-        assert p["monotone_constraints"] == [0, 1, 1, 0, 1, 0] and p["objective"] == "huber"
+        assert p["monotone_constraints"] == [0, 1, 1, 0, 1, 0] and p["objective"] == "regression"
         assert "monotone_constraints" not in train.params_for("solar", cols)
     finally:
         train.LOAD_MONOTONE = saved
+
+
+def test_load_drop_groups():
+    cols = ["hour", "doy_sin", "doy_cos", "t_w", "td_w", "t_houston", "td_pecos", "nbm_t_w"]
+    cols += ["cdh", "hdh", "cdh_lag168", "hdh_lag168", "y_lag48", "y_lag168"]
+    saved = set(train.LOAD_DROP)
+    try:
+        assert {"t_houston", "y_lag48", "doy_sin"} <= set(train.feature_columns("load", cols))
+        train.LOAD_DROP = {"stations", "lags", "season"}
+        got = set(train.feature_columns("load", cols))
+        assert not got & {"t_houston", "td_pecos", "y_lag48", "y_lag168", "doy_sin", "doy_cos"}
+        assert {"t_w", "td_w", "nbm_t_w", "hour"} <= got
+    finally:
+        train.LOAD_DROP = saved

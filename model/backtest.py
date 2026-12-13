@@ -152,8 +152,11 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "BIAS_CORRECT": sorted(train.BIAS_CORRECT),
             "BIAS_BY_HOUR": train.BIAS_BY_HOUR,
             "LOAD_EXTRA": train.LOAD_EXTRA,
+            "LOAD_DROP": sorted(train.LOAD_DROP),
             "LOAD_MONOTONE": train.LOAD_MONOTONE,
             "LOAD_HUBER": train.LOAD_HUBER,
+            "CURVES": __import__("model.load_hybrid").load_hybrid.CURVES,
+            "CURVES_THIRD": __import__("model.load_hybrid").load_hybrid.CURVES_THIRD,
             "TREND_BY_HOUR": __import__("model.load_hybrid").load_hybrid.TREND_BY_HOUR,
             "HYBRID_WEIGHT": __import__("model.load_hybrid").load_hybrid.HYBRID_WEIGHT,
             "USE_WIND_REGIONS": features.USE_WIND_REGIONS,
@@ -206,7 +209,11 @@ def main() -> None:
     p.add_argument("--bias-by-hour", action="store_true", help="bias correction per 4-hour block")
     p.add_argument("--load-sun", action="store_true", help="load: add sun elevation")
     p.add_argument("--load-monotone", action="store_true", help="load rises with degree-hours")
-    p.add_argument("--load-huber", action="store_true", help="load: Huber objective (control)")
+    p.add_argument("--load-huber", action="store_true", help="load: L2 objective (control)")
+    p.add_argument("--load-curves", action="store_true", help="load: per-hour curves")
+    p.add_argument("--curves-third", action="store_true", help="load: 3-way plain/curves/hybrid")
+    p.add_argument("--train-days", type=int, help="training window in days (default 365)")
+    p.add_argument("--load-drop", default="", help="load: comma list of stations,lags,season")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
@@ -283,6 +290,10 @@ def main() -> None:
         train.LOAD_MONOTONE = True
     if a.load_huber:
         train.LOAD_HUBER = True
+    if a.load_curves or a.curves_third:
+        load_hybrid.CURVES = True
+    if a.curves_third:
+        load_hybrid.CURVES_THIRD = True
     if a.no_ecmwf:
         features.USE_ECMWF = False
         model_data.EXTRA_SOURCES.discard("ecmwf")
@@ -296,6 +307,10 @@ def main() -> None:
         features.USE_ECMWF = True
         model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"
         model_data.EXTRA_SOURCES.add(model_data.ECMWF_SOURCE)
+    if a.load_drop:
+        train.LOAD_DROP = set(a.load_drop.split(","))
+    if a.train_days:
+        train.TRAIN_WINDOW = timedelta(days=a.train_days)
     h = load_history(get_engine(), a.start - train.TRAIN_WINDOW, end)
     if a.no_plants:
         h.plants = h.plants.iloc[0:0]
