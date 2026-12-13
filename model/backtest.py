@@ -15,11 +15,12 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from model import baselines, features, train
+from model import baselines, features, train, zones
 from model.metrics import coverage, mae, mape, potential
 from pipeline.config import CT, DATA_DIR
 
 MIN_TRAIN_DAYS = 60
+USE_ZONES = False  # load as the sum of per-zone models (A/B with --zones)
 
 
 def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.DataFrame:
@@ -42,10 +43,15 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
                 continue
             model, b, trained_for = train.fit(tr, target), baselines.fit(tr, target), d
             rng = train.fit_range(tr, target)
+            zmodels = zones.fit(tr, h.zone_load) if target == "load" and USE_ZONES else None
         res = pd.DataFrame(index=test.index)
         res["day"] = d
         res["actual"] = test["y"]
-        res["gridcast"] = train.predict(model, test, target)
+        res["gridcast"] = (
+            zones.predict(zmodels, test, h.zone_load)
+            if zmodels
+            else train.predict(model, test, target)
+        )
         res["p10"], res["p90"] = train.predict_range(rng, test, target)
         res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
         res["ercot"] = ercot.reindex(test.index)
@@ -115,6 +121,7 @@ def main() -> None:
     p.add_argument("--no-half-life", action="store_true", help="no recency weighting (A/B)")
     p.add_argument("--load-delta", action="store_true", help="learn load as change from D-7")
     p.add_argument("--linear-tree", action="store_true", help="linear models in tree leaves")
+    p.add_argument("--zones", action="store_true", help="load as the sum of per-zone models")
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
     p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
     p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
@@ -146,6 +153,9 @@ def main() -> None:
         train.HALF_LIFE_DAYS = {**train.HALF_LIFE_DAYS, a.target: a.half_life}
     if a.no_half_life:
         train.HALF_LIFE_DAYS = {}
+    if a.zones:
+        global USE_ZONES
+        USE_ZONES = True
     if a.load_delta:
         train.LOAD_TARGET = "delta"
     if a.linear_tree:

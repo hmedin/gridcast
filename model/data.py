@@ -23,6 +23,7 @@ class History:
     weather: pd.DataFrame  # HRRR rows: run_time, point, valid_time, WEATHER_VARS
     ercot: pd.DataFrame  # ERCOT day-ahead snapshots: operating_day, target, interval_start, mw
     plants: pd.DataFrame = field(default_factory=pd.DataFrame)  # EIA-860M wind/solar generators
+    zone_load: pd.DataFrame = field(default_factory=pd.DataFrame)  # hourly MW, one column per zone
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -81,6 +82,21 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         engine,
         "SELECT target, capacity_mw, lat, lon, online_month, retired_month FROM eia_generator",
     )
+    zl = _utc(
+        _q(
+            engine,
+            "SELECT interval_start, zone, load_mw FROM ercot_load_zone "
+            "WHERE interval_start >= :a AND interval_start < :b",
+            a=a,
+            b=b,
+        ),
+        "interval_start",
+    )
+    zone_load = (
+        zl.pivot_table(index="interval_start", columns="zone", values="load_mw").sort_index()
+        if not zl.empty
+        else pd.DataFrame()
+    )
     return History(
         plants=plants,
         load=load.set_index("interval_start")["load_mw"].sort_index(),
@@ -90,6 +106,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         },
         weather=weather,
         ercot=ercot,
+        zone_load=zone_load,
     )
 
 

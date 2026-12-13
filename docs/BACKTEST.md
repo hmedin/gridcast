@@ -40,6 +40,7 @@ Each change was kept only if it lowered the full-year error. Lower is better.
 | 5 | Learn load as the change from D-7 | Load | 2.57% | 3.14% | ❌ |
 | 6 | Linear models in tree leaves (Huber loss) | Load | 2.57% | 15.1% | ❌ |
 | 7 | Bigger wind trees (63 leaves, 60 per leaf) | Wind | 2,058 | 2,060 | ❌ |
+| 8 | Load as the sum of 8 weather-zone models (`--zones`) | Load | 2.57% | 2.63% | ❌ |
 
 Not tested: averaging several HRRR runs per day. The archive holds one run per day (the
 run a live forecast would use), so this needs a much larger weather download.
@@ -62,7 +63,10 @@ windy season.
 
 ## Suggestions, most promising first
 
-1. **Load by weather zone.** ERCOT publishes hourly actual load for each of its 8 weather
+1. ~~**Load by weather zone.**~~ Tried (experiment 8): slightly worse, so blending zones
+   isn't the cause of the peak under-forecast. The zone history is stored and the
+   models are kept behind `--zones` for when better weather inputs arrive.
+   **Original idea: load by weather zone.** ERCOT publishes hourly actual load for each of its 8 weather
    zones, and we already store it. Train one model per zone on that zone's own
    temperatures and add them up. ERCOT forecasts this way, and peak errors usually come
    from one or two zones (Houston, North Central) running hotter than a statewide blend
