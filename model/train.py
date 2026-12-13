@@ -47,7 +47,13 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         return CALENDAR + weather + lags
     if target == "solar":
         return ["hour", "doy_sin", "doy_cos", "sun_elev"] + pref("ghi_", "cc_") + lags
-    return ["hour", "doy_sin", "doy_cos"] + pref("ws_", "wd_") + ["ws3_mean"] + lags
+    return (
+        ["hour", "doy_sin", "doy_cos"]
+        + pref("ws_", "wd_")
+        + ["ws3_mean"]
+        + [c for c in ("ws3_cap",) if c in columns]
+        + lags
+    )
 
 
 def with_target(df: pd.DataFrame, target: str) -> pd.DataFrame:

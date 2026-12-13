@@ -40,6 +40,44 @@ ROLE_POINTS = {
 }
 
 
+def nearest_point(lat: np.ndarray, lon: np.ndarray, points=POINTS) -> np.ndarray:
+    """Name of the closest weather point (great-circle distance) for each location."""
+    la1, lo1 = np.radians(lat)[:, None], np.radians(lon)[:, None]
+    la2 = np.radians([p.lat for p in points])[None, :]
+    lo2 = np.radians([p.lon for p in points])[None, :]
+    a = np.sin((la2 - la1) / 2) ** 2 + np.cos(la1) * np.cos(la2) * np.sin((lo2 - lo1) / 2) ** 2
+    names = np.array([p.name for p in points])
+    return names[np.argmin(a, axis=1)]
+
+
+def plant_weights(plants: pd.DataFrame, target: str, day: date) -> pd.Series:
+    """Share of the ``target`` fleet nearest each weather point, counting only
+    generators operating on ``day`` (online before that month, not yet retired).
+    Online dates are history, so this uses nothing unknown at issue time."""
+    if plants.empty:
+        return pd.Series(dtype=float)
+    month = pd.Timestamp(day.replace(day=1))
+    p = plants[plants["target"] == target]
+    online = pd.to_datetime(p["online_month"]) < month
+    retired = pd.to_datetime(p["retired_month"])
+    alive = online & (retired.isna() | (retired > month))
+    p = p[alive.to_numpy()]
+    if p.empty:
+        return pd.Series(dtype=float)
+    pts = nearest_point(p["lat"].to_numpy(float), p["lon"].to_numpy(float))
+    w = p["capacity_mw"].groupby(pts).sum()
+    return w / w.sum()
+
+
+def weighted(values: pd.DataFrame, weights: pd.Series) -> pd.Series:
+    """Weighted mean across points; points with missing values drop out per hour."""
+    cols = [c for c in weights.index if c in values]
+    v, w = values[cols], weights[cols]
+    num = v.mul(w, axis=1).sum(axis=1, min_count=1)
+    den = v.notna().mul(w, axis=1).sum(axis=1)
+    return num / den.where(den > 0)
+
+
 def calendar_features(hours: pd.DatetimeIndex) -> pd.DataFrame:
     local = hours.tz_convert(CT)
     doy = local.dayofyear.to_numpy()
@@ -74,8 +112,11 @@ def weighted_load_temp(wx: pd.DataFrame, var: str) -> pd.Series:
     return (by_zone * w).sum(axis=1, min_count=1) / w.sum()
 
 
-def weather_features(wx: pd.DataFrame) -> pd.DataFrame:
-    """Per-point values plus the aggregate drivers, for all three targets."""
+def weather_features(wx: pd.DataFrame, weights: dict[str, pd.Series] | None = None) -> pd.DataFrame:
+    """Per-point values plus the aggregate drivers, for all three targets.
+
+    ``weights`` (target -> share of fleet per point) adds fleet-weighted drivers:
+    the weather where the wind and solar farms operating that day actually are."""
     out: dict[str, pd.Series] = {}
     for p in ROLE_POINTS["load"]:
         out[f"t_{p}"] = wx[("temp_c", p)]
@@ -98,6 +139,17 @@ def weather_features(wx: pd.DataFrame) -> pd.DataFrame:
     rad = np.deg2rad(wx["wind_dir_80m"][ROLE_POINTS["wind"]])
     out["wd_sin"] = np.sin(rad).mean(axis=1)
     out["wd_cos"] = np.cos(rad).mean(axis=1)
+    weights = weights or {}
+    if len(w := weights.get("wind", ())):
+        ws = wx["wind_speed_80m"]
+        out["ws_cap"] = weighted(ws, w)
+        out["ws3_cap"] = weighted(ws.clip(upper=WIND_CAP_MS) ** 3, w)
+        r = np.deg2rad(wx["wind_dir_80m"])
+        out["wd_sin_cap"] = weighted(np.sin(r), w)
+        out["wd_cos_cap"] = weighted(np.cos(r), w)
+    if len(w := weights.get("solar", ())):
+        out["ghi_cap"] = weighted(wx["ghi_wm2"], w)
+        out["cc_cap"] = weighted(wx["cloud_pct"], w)
     return pd.DataFrame(out)
 
 
@@ -122,7 +174,8 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
         return None
     run, wx = picked
     hours = operating_day_hours(day)
-    f = pd.concat([calendar_features(hours), weather_features(wx)], axis=1)
+    weights = {t: plant_weights(h.plants, t, day) for t in ("wind", "solar")}
+    f = pd.concat([calendar_features(hours), weather_features(wx, weights)], axis=1)
     f["sun_elev"] = sun_elevation(hours)
     y = actual_series(h, target)
     f["y"] = y.reindex(hours).to_numpy()

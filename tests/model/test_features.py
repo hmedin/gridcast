@@ -123,3 +123,44 @@ def test_training_days_end_two_days_before_the_test_day():
     d = date(2026, 7, 15)
     last_train = d - timedelta(days=2)
     assert operating_day_hours(last_train)[-1] < pd.Timestamp(issue_time(d))
+
+
+def test_plant_weights_count_only_generators_operating_that_day():
+    from datetime import date
+
+    import pandas as pd
+
+    from model.features import plant_weights
+
+    plants = pd.DataFrame(
+        {
+            "target": ["wind", "wind", "wind", "solar"],
+            "capacity_mw": [300.0, 100.0, 500.0, 50.0],
+            "lat": [35.6, 32.47, 32.47, 31.3],  # panhandle_n, sweetwater, sweetwater
+            "lon": [-101.4, -100.41, -100.41, -102.1],
+            "online_month": [
+                date(2020, 1, 1),
+                date(2021, 1, 1),
+                date(2026, 9, 1),
+                date(2022, 1, 1),
+            ],
+            "retired_month": [None, None, None, None],
+        }
+    )
+    w = plant_weights(plants, "wind", date(2026, 8, 15))  # the 500 MW farm isn't built yet
+    assert w.round(2).to_dict() == {"panhandle_n": 0.75, "sweetwater": 0.25}
+    later = plant_weights(plants, "wind", date(2026, 10, 2))
+    assert round(later["sweetwater"], 3) == round(600 / 900, 3)
+    plants.loc[0, "retired_month"] = date(2026, 10, 1)
+    assert "panhandle_n" not in plant_weights(plants, "wind", date(2026, 10, 2))
+
+
+def test_weighted_mean_ignores_missing_points():
+    import numpy as np
+    import pandas as pd
+
+    from model.features import weighted
+
+    v = pd.DataFrame({"a": [10.0, np.nan], "b": [20.0, 30.0]})
+    w = pd.Series({"a": 0.75, "b": 0.25})
+    assert weighted(v, w).tolist() == [12.5, 30.0]

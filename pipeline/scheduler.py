@@ -60,7 +60,22 @@ def build_scheduler() -> BlockingScheduler:
         id="archive_nightly",
         misfire_grace_time=3600,
     )
+    # Weekly: refresh the EIA-860M wind/solar generator list (published monthly).
+    sched.add_job(
+        lambda: _plants(engine),
+        CronTrigger(day_of_week="mon", hour=4, minute=10, timezone=CT),
+        id="eia_plants_weekly",
+        misfire_grace_time=3600,
+    )
     return sched
+
+
+def _plants(engine) -> None:
+    from pipeline import plants
+    from pipeline.jobs import job_run
+
+    with job_run(engine, "eia_plants"):
+        plants.run(engine)
 
 
 def _archive(engine) -> None:

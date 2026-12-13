@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 import pandas as pd
@@ -22,6 +22,7 @@ class History:
     renew: dict[str, pd.DataFrame]  # target -> actual_mw, hsl_mw by UTC hour
     weather: pd.DataFrame  # HRRR rows: run_time, point, valid_time, WEATHER_VARS
     ercot: pd.DataFrame  # ERCOT day-ahead snapshots: operating_day, target, interval_start, mw
+    plants: pd.DataFrame = field(default_factory=pd.DataFrame)  # EIA-860M wind/solar generators
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -76,7 +77,12 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         ),
         "interval_start",
     )
+    plants = _q(
+        engine,
+        "SELECT target, capacity_mw, lat, lon, online_month, retired_month FROM eia_generator",
+    )
     return History(
+        plants=plants,
         load=load.set_index("interval_start")["load_mw"].sort_index(),
         renew={
             t: g.set_index("interval_start")[["actual_mw", "hsl_mw"]].sort_index()

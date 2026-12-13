@@ -15,6 +15,7 @@ from sqlalchemy import (
     Float,
     Identity,
     Index,
+    Integer,
     SmallInteger,
     String,
     Text,
@@ -93,6 +94,25 @@ class ErcotRenewables(Base):
     interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
     actual_mw: Mapped[float | None] = mapped_column(Float)
     hsl_mw: Mapped[float | None] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
+class EiaGenerator(Base):
+    """ERCOT wind and solar generators from EIA-860M: where each one is, its size, and
+    when it came online (and retired), so features weight weather by the farms that
+    were actually operating on each day."""
+
+    __tablename__ = "eia_generator"
+    plant_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    generator_id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    target: Mapped[str] = mapped_column(String(8))  # solar | wind
+    plant_name: Mapped[str | None] = mapped_column(String(200))
+    capacity_mw: Mapped[float] = mapped_column(Float)  # nameplate (AC)
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    online_month: Mapped[date] = mapped_column(Date)  # first day of the operating month
+    retired_month: Mapped[date | None] = mapped_column(Date)
+    source_file: Mapped[str] = mapped_column(String(60))  # e.g. october_generator2026
     pulled_at: Mapped[datetime] = _pulled_at()
 
 

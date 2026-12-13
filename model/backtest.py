@@ -94,6 +94,9 @@ def main() -> None:
     p.add_argument("--start", type=date.fromisoformat, required=True)
     p.add_argument("--end", type=date.fromisoformat, help="exclusive; default 2 days ago")
     p.add_argument("--retrain-days", type=int, default=7)
+    p.add_argument(
+        "--no-plants", action="store_true", help="leave out the fleet-weighted features (A/B)"
+    )
     a = p.parse_args()
 
     from db.session import get_engine
@@ -102,6 +105,8 @@ def main() -> None:
     end = a.end or datetime.now(CT).date() - timedelta(days=1)
     test_days = [a.start + timedelta(days=k) for k in range((end - a.start).days)]
     h = load_history(get_engine(), a.start - train.TRAIN_WINDOW, end)
+    if a.no_plants:
+        h.plants = h.plants.iloc[0:0]
     res = run(h, a.target, test_days, a.retrain_days)
     if res.empty:
         print("no testable days (need weather, actuals and 60 training days)")
