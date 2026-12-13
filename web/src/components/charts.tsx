@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import {
   Area,
   AreaChart,
@@ -17,8 +17,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { TooltipContentProps } from 'recharts'
+import type { MouseHandlerDataParam, TooltipContentProps } from 'recharts'
 import { useChartTheme, useIsMobile } from '../theme'
+import { setHovered, useHovered } from '../hoverSync'
 
 const CT = 'America/Chicago'
 type Row = object
@@ -159,6 +160,18 @@ function TimeTick(props: { x?: number; y?: number; payload?: { value: number }; 
   )
 }
 
+/** Round axis ticks (steps of 1, 2, 2.5 or 5 x 10^k) covering ``lo``..``hi``. */
+function niceTicks(lo: number, hi: number, target = 5): number[] {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return []
+  if (lo === hi) { lo -= 1; hi += 1 }
+  const raw = (hi - lo) / target
+  const mag = 10 ** Math.floor(Math.log10(raw))
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag
+  const out: number[] = []
+  for (let v = Math.floor(lo / step) * step; v <= Math.ceil(hi / step) * step + step / 2; v += step) out.push(Number(v.toFixed(6)))
+  return out
+}
+
 /* ---------- time series (lines, steps, stacked areas) ---------- */
 
 export interface TimeSeries {
@@ -190,8 +203,11 @@ export function TimeChart(props: {
 }) {
   const t = useChartTheme()
   const mobile = useIsMobile()
-  const rows = props.data.map((r) => ({ ...r, __x: Date.parse(String(get(r, props.x))) }))
-  const allXs = rows.map((r) => r.__x)
+  const rows = useMemo(
+    () => props.data.map((r) => ({ ...r, __x: Date.parse(String(get(r, props.x))) })),
+    [props.data, props.x],
+  )
+  const allXs = useMemo(() => rows.map((r) => r.__x), [rows])
   // Zoom window as row indices; drag on the plot or move the slider to set it.
   const [win, setWin] = useState<[number, number] | null>(null)
   const [brushKey, setBrushKey] = useState(0)
@@ -253,6 +269,28 @@ export function TimeChart(props: {
     return () => window.removeEventListener('pointerup', finishDrag)
   })
   const brushable = rows.length > 24
+  const frame = useRef<number | null>(null)
+  const pending = useRef<[number, number] | null>(null)
+  useEffect(() => () => { if (frame.current != null) cancelAnimationFrame(frame.current) }, [])
+  // Synced hover: publish the hovered hour; draw other charts' hover as a guide line.
+  const id = useId()
+  const hovered = useHovered()
+  const onHover = (e: MouseHandlerDataParam) => {
+    const x = e.activeLabel == null ? NaN : Number(e.activeLabel)
+    if (!Number.isNaN(x)) setHovered({ t: x, source: id })
+  }
+  // Full-screen view.
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    if (!full) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFull(false)
+    window.addEventListener('keydown', onKey)
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = ''
+    }
+  }, [full])
   const shown = props.series.filter((s) => rows.some((r) => get(r, s.key) != null))
   const ticks = timeTicks(xs, mobile)
   const spanH = xs.length ? (xs[xs.length - 1] - xs[0]) / 3.6e6 : 0
@@ -263,12 +301,38 @@ export function TimeChart(props: {
   )
   const lo = xs[0] ?? 0
   const hi = xs[xs.length - 1] ?? 0
-  const marks = props.marks?.filter((m) => { const x = Date.parse(m.x); return x >= lo && x <= hi })
+  // Narrow screens keep only the first mark (the peak); longer labels clip at the edges.
+  const marks = props.marks?.filter((m) => { const x = Date.parse(m.x); return x >= lo && x <= hi }).slice(0, mobile ? 1 : undefined)
   const nowMs = props.now ? Date.parse(props.now) : null
-  const height = props.height ?? (mobile ? 230 : 290)
+  const height = full ? Math.max(320, window.innerHeight - 190) : props.height ?? (mobile ? 230 : 290)
+  // Round y ticks from what's visible, unless the caller fixed them (stacked charts do).
+  const yd = props.yDomain
+  let yTicks = props.yTicks
+  let yDomain = yd
+  if (!yTicks && !props.stacked && (!yd || (typeof yd[0] === 'number' && yd[1] === 'auto'))) {
+    const vis = w ? rows.slice(w[0], w[1] + 1) : rows
+    let mn = Infinity
+    let mx = -Infinity
+    for (const r of vis)
+      for (const s of shown) {
+        if (hidden.has(s.key)) continue
+        const v = get(r, s.key)
+        if (typeof v === 'number') { mn = Math.min(mn, v); mx = Math.max(mx, v) }
+      }
+    for (const m of marks ?? []) { mn = Math.min(mn, m.y); mx = Math.max(mx, m.y) }
+    if (yd && typeof yd[0] === 'number') mn = Math.min(mn, yd[0])
+    if (Number.isFinite(mn)) {
+      yTicks = niceTicks(mn, mx, mobile ? 4 : 5)
+      yDomain = [yTicks[0], yTicks[yTicks.length - 1]]
+    }
+  }
+  const guide = hovered && hovered.source !== id && hovered.t >= lo && hovered.t <= hi ? hovered.t : null
+  const preview = shown.find((s) => !hidden.has(s.key)) ?? shown[0]
   const common = {
     data: rows,
     margin: { top: 10, right: mobile ? 6 : 12, bottom: 0, left: 0 },
+    onMouseMove: onHover,
+    onMouseLeave: () => setHovered(null),
     style: { cursor: drag ? 'col-resize' : 'crosshair', userSelect: 'none' as const },
   }
   const axes = (
@@ -277,8 +341,8 @@ export function TimeChart(props: {
       <XAxis dataKey="__x" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={ticks}
         tick={<TimeTick fill={t.ink2} daily={daily} />} height={daily ? 22 : 34} stroke={t.axis} tickLine={false} interval={0} />
       <YAxis tickFormatter={props.yFormat ?? compact} tick={{ fill: t.ink2, fontSize: 11 }} stroke={t.axis}
-        width={mobile ? 50 : 62} tickLine={false} axisLine={false} domain={props.yDomain ?? ['auto', 'auto']}
-        ticks={props.yTicks} interval={0} />
+        width={mobile ? 50 : 62} tickLine={false} axisLine={false} domain={yDomain ?? ['auto', 'auto']}
+        ticks={yTicks} interval={0} />
       <Tooltip
         cursor={{ stroke: t.axis, strokeWidth: 1 }}
         content={(p) => <Tip {...p} kinds={kinds} format={props.format} title={(l) => fullFmt.format(Number(l))} />}
@@ -297,23 +361,44 @@ export function TimeChart(props: {
         <ReferenceLine x={nowMs} stroke={t.ink2} strokeDasharray="3 3"
           label={{ value: 'now', position: 'insideTopRight', fill: t.ink2, fontSize: 11 }} />
       )}
+      {guide != null && <ReferenceLine x={guide} stroke={t.ink2} strokeOpacity={0.55} />}
       {drag && drag.a !== drag.b && (
         <ReferenceArea x1={Math.min(drag.a, drag.b)} x2={Math.max(drag.a, drag.b)} fill={t.ink2} fillOpacity={0.15}
           stroke={t.ink2} strokeOpacity={0.4} />
       )}
       {brushable && (
-        <Brush key={brushKey} dataKey="__x" height={mobile ? 26 : 22} travellerWidth={mobile ? 12 : 8}
-          stroke={t.axis} fill={t.panel} startIndex={w?.[0] ?? 0} endIndex={w?.[1] ?? rows.length - 1}
+        <Brush key={brushKey} dataKey="__x" height={mobile ? 40 : 36} travellerWidth={mobile ? 12 : 9}
+          stroke={t.axis} fill="transparent" startIndex={w?.[0] ?? 0} endIndex={w?.[1] ?? rows.length - 1}
+          traveller={(p) => (
+            <g>
+              <rect x={p.x} y={p.y} width={p.width} height={p.height} rx={4} fill={t.panel} stroke={t.ink2} strokeWidth={1.2} />
+              <line x1={p.x + p.width / 2} x2={p.x + p.width / 2} y1={p.y + p.height * 0.32} y2={p.y + p.height * 0.68}
+                stroke={t.ink2} strokeWidth={1.4} strokeLinecap="round" />
+            </g>
+          )}
           tickFormatter={(v: number) => (daily ? dayFmt.format(v) : `${dayFmt.format(v)} ${shortHour(v)}`)}
           onChange={(r) => {
-            if (r.startIndex != null && r.endIndex != null) setWin([r.startIndex, r.endIndex])
-          }} />
+            // Coalesce slider moves to one redraw per frame so dragging stays smooth.
+            if (r.startIndex == null || r.endIndex == null) return
+            pending.current = [r.startIndex, r.endIndex]
+            if (frame.current == null)
+              frame.current = requestAnimationFrame(() => {
+                frame.current = null
+                if (pending.current) setWin(pending.current)
+              })
+          }}>
+          <LineChart data={rows}>
+            {preview && <Line dataKey={preview.key} stroke={t.ink2} strokeOpacity={0.6} strokeWidth={1} dot={false}
+              activeDot={false} isAnimationActive={false} />}
+          </LineChart>
+        </Brush>
       )}
     </>
   )
   return (
-    <div className="chart" ref={box} onDoubleClick={zoomed ? resetZoom : undefined}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove}>
+    <div className={`chart ${full ? 'full' : ''}`} ref={box} onDoubleClick={zoomed ? resetZoom : undefined}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+      role={full ? 'dialog' : undefined} aria-modal={full || undefined}>
       <div className="chart-top">
         <Legend items={shown.map((s) => ({ key: s.key, name: s.name, color: s.color, kind: kindOf(s) }))}
           hidden={hidden} onToggle={shown.length > 1 ? toggle : undefined} />
@@ -321,13 +406,17 @@ export function TimeChart(props: {
           {zoomed
             ? <button type="button" className="tool" onClick={resetZoom}>Reset zoom</button>
             : !mobile && <span className="tool-hint">Drag to zoom</span>}
+          <button type="button" className="tool" onClick={() => setFull(!full)}
+            title={full ? 'Close full screen (Esc)' : 'Open this chart full screen'}>
+            {full ? 'Close' : 'Expand'}
+          </button>
           <button type="button" className="tool" title="Download this chart's data as CSV"
             onClick={() => downloadCsv(w ? rows.slice(w[0], w[1] + 1) : rows, shown, props.csvName ?? 'chart')}>
             CSV
           </button>
         </div>
       </div>
-      <ResponsiveContainer width="100%" height={height + (brushable ? 30 : 0)}>
+      <ResponsiveContainer width="100%" height={height + (brushable ? 46 : 0)}>
         {props.stacked ? (
           <AreaChart {...common} stackOffset="sign">
             {axes}

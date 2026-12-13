@@ -122,7 +122,7 @@ def forecast(target: Target = "load", day: date | None = None) -> dict:
 
 @app.get("/api/forecast-range")
 @cached
-def forecast_range(target: Target = "load", days: int = Query(7, ge=2, le=31)) -> dict:
+def forecast_range(target: Target = "load", days: int = Query(7, ge=2, le=38)) -> dict:
     end = today() + timedelta(days=1)
     start = end - timedelta(days=days)
     out = service.forecast_range(

@@ -8,6 +8,23 @@ import { Loadable, Panel, Toggle } from './ui'
 
 const RANGES = [2, 7, 30] as const
 const RANGE_LABEL = { 2: 'Today + tomorrow', 7: '7 days', 30: '30 days' } as const
+const COMPARE = ['none', 'day', 'week'] as const
+type Compare = (typeof COMPARE)[number]
+const COMPARE_LABEL = { none: 'Nothing', day: 'Day before', week: 'Week before' } as const
+const COMPARE_DAYS = { none: 0, day: 1, week: 7 } as const
+
+/** Add ``earlier``: the actual from 1 or 7 days before each hour, and trim the extra
+ * days that were fetched only to supply it. */
+function withEarlier(data: FR, days: number, back: number): FR['rows'] {
+  const rows = data.rows
+  if (!back || !rows.length) return rows
+  const byT = new Map(rows.map((r) => [Date.parse(r.hour), r.actual]))
+  const last = Date.parse(rows[rows.length - 1].hour)
+  const cutoff = last - (days * 24 - 1) * 3.6e6
+  return rows
+    .filter((r) => Date.parse(r.hour) >= cutoff)
+    .map((r) => ({ ...r, earlier: byT.get(Date.parse(r.hour) - back * 24 * 3.6e6) ?? null }))
+}
 
 const hourFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', weekday: 'short' })
 
@@ -37,7 +54,11 @@ export function DayAhead() {
   const [days, setDays] = useUrlState<(typeof RANGES)[number]>('range', 7, RANGES)
   const [basisPick, setBasis] = useUrlState<Basis>('basis', 'output', ['output', 'potential'] as const)
   const basis: Basis = target === 'load' ? 'output' : basisPick
-  const fr = useApi<ForecastRange>(`/api/forecast-range?${qs({ target, days })}`)
+  const [comparePick, setCompare] = useUrlState<Compare>('compare', 'none', COMPARE)
+  const compare: Compare = days > 7 ? 'none' : comparePick
+  const back = COMPARE_DAYS[compare]
+  const fr = useApi<ForecastRange>(`/api/forecast-range?${qs({ target, days: days + back })}`)
+  const rows = fr.data ? withEarlier(fr.data, days, back) : []
   const err = useApi<DailyError>(`/api/daily-error?${qs({ target, days: 90, basis })}`)
   const pct = target === 'load'
   return (
@@ -49,18 +70,24 @@ export function DayAhead() {
       <div className="controls">
         <Toggle label="Target" options={TARGETS} value={target} onChange={setTarget} format={(v) => TARGET_LABEL[v]} />
         <Toggle label="Range" options={RANGES} value={days} onChange={setDays} format={(v) => RANGE_LABEL[v]} />
+        {days <= 7 && (
+          <Toggle label="Compare with" options={COMPARE} value={compare} onChange={setCompare} format={(v) => COMPARE_LABEL[v]} />
+        )}
         {target !== 'load' && (
           <Toggle label="Grade against" options={['output', 'potential'] as const} value={basis} onChange={setBasis} format={(v) => BASIS_LABEL[v]} />
         )}
       </div>
       <Loadable loading={fr.loading} error={fr.error} empty={!fr.data?.rows.some((r) => r.actual != null || r.ercot != null)} height={300}>
         {fr.data && (
-          <TimeChart data={fr.data.rows} x="hour" now={fr.data.now} height={300} format={(v) => fmtGW(v, 2)} yFormat={axisGW}
-            marks={annotations(fr.data, days)} csvName={`forecast-${target}-${days}d`}
+          <TimeChart data={rows} x="hour" now={fr.data.now} height={300} format={(v) => fmtGW(v, 2)} yFormat={axisGW}
+            marks={annotations({ ...fr.data, rows }, days)} csvName={`forecast-${target}-${days}d`}
             series={[
               { key: 'actual', name: target === 'load' ? 'Actual' : 'Delivered', color: t.ink, kind: 'line', width: 2 },
               ...(target !== 'load'
                 ? [{ key: 'potential', name: 'Could have produced', color: t.ink2, kind: 'dash' as const, width: 1.5 }]
+                : []),
+              ...(back
+                ? [{ key: 'earlier', name: `Actual, ${compare === 'day' ? 'day' : 'week'} before`, color: t.ink2, kind: 'line' as const, width: 1.5 }]
                 : []),
               { key: 'ercot', name: 'ERCOT day-ahead', color: t.ercot, kind: 'dash', width: 2 },
               { key: 'gridcast', name: 'gridcast', color: t.gridcast, kind: 'line', width: 2.5 },

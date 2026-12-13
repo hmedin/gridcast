@@ -454,3 +454,9 @@ th:first-child, td:first-child { text-align: left; }
 .chart .recharts-brush-texts text { fill: var(--ink-3); font-size: 10.5px; }
 .chart .recharts-wrapper:focus, .chart .recharts-surface:focus { outline: none; }
 .chart .recharts-wrapper:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chart.full {
+  position: fixed; inset: 0; z-index: 50; background: var(--panel); padding: 24px clamp(16px, 4vw, 48px);
+  overflow: auto; display: flex; flex-direction: column; gap: 8px;
+}
+.chart.full::before { content: ""; position: fixed; inset: 0; background: var(--panel); z-index: -1; }
+.chart .recharts-brush > rect { rx: 6px; }
