@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useUrlState } from '../urlState'
 import { useApi, type MapFarm, type TexasMap as TM } from '../api'
 import { fmtGW, fmtNum, fmtPrice } from '../format'
 import { useChartTheme } from '../theme'
@@ -53,7 +54,7 @@ const GHI_MAX = 900 // W/m2
 export function TexasMap() {
   const t = useChartTheme()
   const { data, loading, error } = useApi<TM>('/api/map')
-  const [layer, setLayer] = useState<Layer>('wind')
+  const [layer, setLayer] = useUrlState<Layer>('layer', 'wind', LAYERS)
   const [hour, setHour] = useState(15)
   const [playing, setPlaying] = useState(false)
   const [hover, setHover] = useState<string | null>(null)

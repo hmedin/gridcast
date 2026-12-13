@@ -406,3 +406,39 @@ th:first-child, td:first-child { text-align: left; }
 }
 .hub-table { margin-top: 0; font-size: 13px; }
 .hub-table td:nth-child(2) { font-weight: 650; }
+
+/* ---------- live strip ---------- */
+.strip {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 0; margin-top: 18px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.strip-item { padding: 12px 18px; border-left: 1px solid var(--line); min-width: 0; }
+.strip-item:first-child { border-left: 0; }
+.strip-k { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.strip-v { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; margin-top: 2px; white-space: nowrap; }
+.strip-s { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip-time { align-self: center; padding: 0 18px; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.tag { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 6px; border-radius: 999px; }
+.tag.live { background: var(--good-bg); color: var(--good); }
+.tag.delayed { background: var(--warn-bg); color: var(--warn); }
+
+/* ---------- panel actions ---------- */
+.panel-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.copy-link {
+  font: inherit; font-size: 12px; color: var(--ink-3); background: none; border: 1px solid var(--line);
+  border-radius: 7px; padding: 3px 9px; cursor: pointer; opacity: 0.75;
+}
+.panel:hover .copy-link, .copy-link:focus-visible { opacity: 1; color: var(--ink-2); }
+.copy-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .strip-item:nth-child(3) { border-left: 0; }
+  .strip-item:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .strip-time { grid-column: 1 / -1; padding: 8px 18px; border-top: 1px solid var(--line); }
+}
+@media (max-width: 720px) {
+  .strip-item { padding: 10px 12px; }
+  .strip-v { font-size: 18px; }
+  .copy-link { display: none; }
+}

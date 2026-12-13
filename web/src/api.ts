@@ -52,11 +52,6 @@ export type Curtailment = Record<'solar' | 'wind', CurtailmentTarget | null>
 
 export interface PriceLocation { code: string; name: string; label: string }
 export interface PriceLocations { default: string | null; locations: PriceLocation[] }
-export interface NegativeMarket {
-  hours: number
-  min_price: number
-  series: { day: string; negative_hours: number; min_price: number }[]
-}
 export interface CarbonHour { hour: string; label: string; kg_per_mwh: number; cleanest: boolean }
 export interface Carbon {
   day: string

@@ -27,11 +27,19 @@ export function ago(minutes: number | undefined): string {
   return minutes < 90 ? `${minutes} min ago` : `${(minutes / 60).toFixed(1)} h ago`
 }
 
+/** "9:10 PM CST" / "3:05 PM CDT": Central time with the daylight-saving label. */
+const timeTZ = new Intl.DateTimeFormat('en-US', { timeZone: CT, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+export const fmtTimeTZ = (iso: string | null | undefined) => (iso ? timeTZ.format(new Date(iso)) : 'n/a')
+
+/** Minutes since an ISO timestamp. */
+export const minutesSince = (iso: string | null | undefined) =>
+  iso ? Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)) : undefined
+
 /** Grid-scale power in GW (inputs are MW). */
 export const fmtGW = (mw: number | null | undefined, digits = 1) =>
   mw == null ? 'n/a' : `${(mw / 1000).toFixed(digits)} GW`
 /** Axis tick for MW data shown in GW: 45000 -> "45 GW". */
-export const axisGW = (mw: number) => `${Number((mw / 1000).toFixed(1))} GW`
+export const axisGW = (mw: number) => `${Number((mw / 1000).toFixed(1))}\u00a0GW`
 /** Axis tick for MW data kept in MW: 1500 -> "1.5k MW". */
 export const axisMW = (mw: number) =>
-  Math.abs(mw) >= 1000 ? `${Number((mw / 1000).toFixed(1))}k MW` : `${mw} MW`
+  Math.abs(mw) >= 1000 ? `${Number((mw / 1000).toFixed(1))}k\u00a0MW` : `${mw}\u00a0MW`

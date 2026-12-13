@@ -8,6 +8,7 @@ import { Outlook } from './components/Outlook'
 import { Prices } from './components/Prices'
 import { PriceRisk } from './components/PriceRisk'
 import { TexasMap } from './components/TexasMap'
+import { StatusStrip } from './components/StatusStrip'
 import { Batteries, RightNow } from './components/RightNow'
 import { Scorecard } from './components/Scorecard'
 import { StatusChips } from './components/StatusChips'
@@ -25,6 +26,7 @@ export default function App() {
             against <span className="ercot-word">ERCOT's own</span>. Live grid data alongside. Times are US Central.
           </p>
         </header>
+        <StatusStrip />
         <div className="row hero-row">
           <Scorecard />
           <Outlook />

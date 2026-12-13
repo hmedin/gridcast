@@ -1,5 +1,25 @@
 import { Fragment, useState, type ReactNode } from 'react'
 
+/** Copies a link to this panel, including the current view (query string). */
+function CopyLink({ id }: { id: string }) {
+  const [done, setDone] = useState(false)
+  const copy = async () => {
+    const url = `${window.location.origin}${window.location.pathname}${window.location.search}#${id}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setDone(true)
+      window.setTimeout(() => setDone(false), 1600)
+    } catch {
+      window.location.hash = id
+    }
+  }
+  return (
+    <button type="button" className="copy-link" onClick={copy} aria-label="Copy a link to this chart">
+      {done ? 'Copied' : 'Link'}
+    </button>
+  )
+}
+
 /** A dashboard panel. ``desc`` is one short line; longer explanations go in ``info``,
  * behind an "About this chart" disclosure, so the page stays scannable. */
 export function Panel(props: {
@@ -22,7 +42,10 @@ export function Panel(props: {
           <h2 id={props.id ? `${props.id}-h` : undefined}>{props.title}</h2>
           {props.desc && <p className="desc">{props.desc}</p>}
         </div>
-        {props.action}
+        <div className="panel-actions">
+          {props.action}
+          {props.id && <CopyLink id={props.id} />}
+        </div>
       </div>
       {props.children}
       {props.info && (

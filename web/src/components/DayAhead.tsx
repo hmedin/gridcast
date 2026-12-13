@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useUrlState } from '../urlState'
 import { BASIS_LABEL, TARGETS, TARGET_LABEL, qs, useApi, type Basis, type DailyError, type ForecastRange, type Target } from '../api'
 import { axisGW, axisMW, fmtGW, fmtMW, fmtPct } from '../format'
+import type { ForecastRange as FR } from '../api'
 import { useChartTheme } from '../theme'
 import { TimeChart } from './charts'
 import { Loadable, Panel, Toggle } from './ui'
@@ -8,11 +9,33 @@ import { Loadable, Panel, Toggle } from './ui'
 const RANGES = [2, 7, 30] as const
 const RANGE_LABEL = { 2: 'Today + tomorrow', 7: '7 days', 30: '30 days' } as const
 
+const hourFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', weekday: 'short' })
+
+/** Mark the highest actual hour and ERCOT's biggest miss in view (skipped on 30 days:
+ * too many hours for two dots to mean much). */
+function annotations(data: FR, days: number): { x: string; y: number; label: string }[] {
+  if (days > 7) return []
+  const marks: { x: string; y: number; label: string }[] = []
+  let peak: FR['rows'][number] | null = null
+  let miss: FR['rows'][number] | null = null
+  for (const r of data.rows) {
+    if (r.actual == null) continue
+    if (!peak || r.actual > (peak.actual as number)) peak = r
+    if (r.ercot != null && (!miss || Math.abs(r.ercot - r.actual) > Math.abs((miss.ercot as number) - (miss.actual as number)))) miss = r
+  }
+  if (peak && peak.actual != null) marks.push({ x: peak.hour, y: peak.actual, label: `Peak ${fmtGW(peak.actual)}` })
+  if (miss && miss.actual != null && miss.ercot != null && miss.hour !== peak?.hour) {
+    const d = miss.ercot - miss.actual
+    marks.push({ x: miss.hour, y: miss.actual, label: `ERCOT ${d > 0 ? '+' : '−'}${fmtGW(Math.abs(d))} · ${hourFmt.format(new Date(miss.hour))}` })
+  }
+  return marks
+}
+
 export function DayAhead() {
   const t = useChartTheme()
-  const [target, setTarget] = useState<Target>('load')
-  const [days, setDays] = useState<(typeof RANGES)[number]>(7)
-  const [basisPick, setBasis] = useState<Basis>('output')
+  const [target, setTarget] = useUrlState<Target>('target', 'load', TARGETS)
+  const [days, setDays] = useUrlState<(typeof RANGES)[number]>('range', 7, RANGES)
+  const [basisPick, setBasis] = useUrlState<Basis>('basis', 'output', ['output', 'potential'] as const)
   const basis: Basis = target === 'load' ? 'output' : basisPick
   const fr = useApi<ForecastRange>(`/api/forecast-range?${qs({ target, days })}`)
   const err = useApi<DailyError>(`/api/daily-error?${qs({ target, days: 90, basis })}`)
@@ -33,6 +56,7 @@ export function DayAhead() {
       <Loadable loading={fr.loading} error={fr.error} empty={!fr.data?.rows.some((r) => r.actual != null || r.ercot != null)} height={300}>
         {fr.data && (
           <TimeChart data={fr.data.rows} x="hour" now={fr.data.now} height={300} format={(v) => fmtGW(v, 2)} yFormat={axisGW}
+            marks={annotations(fr.data, days)}
             series={[
               { key: 'actual', name: target === 'load' ? 'Actual' : 'Delivered', color: t.ink, kind: 'line', width: 2 },
               ...(target !== 'load'

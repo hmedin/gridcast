@@ -8,6 +8,7 @@ import {
   Cell,
   Line,
   LineChart,
+  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -139,6 +140,8 @@ export function TimeChart(props: {
   now?: string | null
   zeroLine?: boolean
   refLines?: { y: number; label: string }[]
+  /** Labelled points, e.g. the peak or the biggest miss. */
+  marks?: { x: string; y: number; label: string }[]
   stacked?: boolean
   yFormat?: (v: number) => string
   yDomain?: [number | string | ((v: number) => number), number | string | ((v: number) => number)]
@@ -178,6 +181,11 @@ export function TimeChart(props: {
       {props.refLines?.map((r) => (
         <ReferenceLine key={r.label} y={r.y} stroke={t.ink2} strokeDasharray="4 4"
           label={{ value: r.label, position: 'insideBottomLeft', fill: t.ink2, fontSize: 11 }} />
+      ))}
+      {props.marks?.map((m) => (
+        <ReferenceDot key={m.label} x={Date.parse(m.x)} y={m.y} r={4} fill={t.ink} stroke={t.panel} strokeWidth={2}
+          ifOverflow="extendDomain"
+          label={{ value: m.label, position: 'top', fill: t.ink, fontSize: 11, fontWeight: 600, offset: 8 }} />
       ))}
       {nowMs && xs.length > 0 && nowMs > xs[0] && nowMs < xs[xs.length - 1] && (
         <ReferenceLine x={nowMs} stroke={t.ink2} strokeDasharray="3 3"

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
+import { useUrlState } from '../urlState'
 import { BASIS_LABEL, TARGETS, TARGET_LABEL, qs, useApi, type Basis, type ErcotErrors as EE, type Target } from '../api'
 import { axisMW, fmtLongDay, fmtNum } from '../format'
 import { BarsChart, Heatmap } from './charts'
@@ -30,8 +31,8 @@ function toGrid(rows: { hour: string; err: number | null }[]) {
 }
 
 export function ErcotErrors() {
-  const [target, setTarget] = useState<Target>('solar')
-  const [basisPick, setBasis] = useState<Basis>('output')
+  const [target, setTarget] = useUrlState<Target>('misses', 'solar', TARGETS)
+  const [basisPick, setBasis] = useUrlState<Basis>('misses_basis', 'output', ['output', 'potential'] as const)
   const basis: Basis = target === 'load' ? 'output' : basisPick
   const { data, loading, error } = useApi<EE>(`/api/ercot-errors?${qs({ target, days: 30, basis })}`)
   const why = useApi<{ days: { day: string; text: string }[] }>(`/api/explain?${qs({ target, days: 7 })}`)

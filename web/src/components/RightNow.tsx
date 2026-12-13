@@ -43,10 +43,7 @@ export function RightNow() {
       <Loadable loading={loading} error={error} height={380}>
         {data && (
           <>
-            <div className="kpis">
-              <Kpi label="Demand" value={data.demand ? fmtGW(data.demand.mw) : 'n/a'}
-                sub={data.demand && <>at {timeOf(data.demand.at)}{data.demand.vs_ercot_pct != null && <>, {data.demand.vs_ercot_pct >= 0 ? '+' : '−'}{Math.abs(data.demand.vs_ercot_pct).toFixed(1)}% vs ERCOT forecast</>}</>} />
-              <Kpi label="Wind + solar" value={pct(l?.wind_solar_share)} sub="of generation" />
+            <div className="kpis two">
               <Kpi label="Clean share" value={pct(l?.clean_share)}
                 sub={l && <>batteries {l.storage_mw >= 0 ? 'supplying' : 'charging'} {fmtGW(Math.abs(l.storage_mw))}</>} />
               <Kpi label="Carbon (est.)" value={l?.kg_per_mwh != null ? `${fmtNum(l.kg_per_mwh)} kg` : 'n/a'} sub="CO₂ per MWh generated" />
