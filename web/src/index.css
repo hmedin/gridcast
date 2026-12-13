@@ -425,10 +425,12 @@ th:first-child, td:first-child { text-align: left; }
 /* ---------- panel actions ---------- */
 .panel-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .copy-link {
-  font: inherit; font-size: 12px; color: var(--ink-3); background: none; border: 1px solid var(--line);
-  border-radius: 7px; padding: 3px 9px; cursor: pointer; opacity: 0.75;
+  font: inherit; font-size: 12px; color: var(--ink-2); background: var(--tile); border: 1px solid var(--line);
+  border-radius: 7px; padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  white-space: nowrap;
 }
-.panel:hover .copy-link, .copy-link:focus-visible { opacity: 1; color: var(--ink-2); }
+.copy-link:hover { color: var(--ink); border-color: var(--ink-3); }
+.copy-link.copied, .copy-link.shown { color: var(--good); background: var(--good-bg); border-color: transparent; }
 .copy-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 @media (max-width: 900px) {
@@ -440,5 +442,6 @@ th:first-child, td:first-child { text-align: left; }
 @media (max-width: 720px) {
   .strip-item { padding: 10px 12px; }
   .strip-v { font-size: 18px; }
-  .copy-link { display: none; }
+  .copy-link span { display: none; }
+  .copy-link.copied span, .copy-link.shown span { display: inline; }
 }
