@@ -147,7 +147,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
         "model_version": train.VERSION,
         "args": vars(args),
         "switches": {
-            "USE_BALANCE": train.USE_BALANCE,
+            "BALANCE_TARGETS": sorted(train.BALANCE_TARGETS),
             "USE_WIND_REGIONS": features.USE_WIND_REGIONS,
             "USE_REGION_HSL": wind_regions.USE_REGION_HSL,
             "HALF_LIFE_DAYS": train.HALF_LIFE_DAYS,
@@ -197,6 +197,7 @@ def main() -> None:
     p.add_argument(
         "--balance", action="store_true", help="solar/wind: the other source's and demand drivers"
     )
+    p.add_argument("--no-balance", action="store_true", help="drop the balance features (as v3)")
     p.add_argument("--no-ecmwf", action="store_true", help="drop ECMWF wind (as lgbm-v2)")
     p.add_argument(
         "--no-wind-regions", action="store_true", help="statewide wind model (as lgbm-v2)"
@@ -239,7 +240,9 @@ def main() -> None:
     if a.heat:
         features.USE_HEAT = True
     if a.balance:
-        train.USE_BALANCE = True
+        train.BALANCE_TARGETS = train.BALANCE_TARGETS | {a.target}
+    if a.no_balance:
+        train.BALANCE_TARGETS = train.BALANCE_TARGETS - {a.target}
     if a.bias_correct:
         train.BIAS_CORRECT.add(a.target)
     if a.no_ecmwf:

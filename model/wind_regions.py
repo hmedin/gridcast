@@ -54,7 +54,7 @@ def region_columns(f: pd.DataFrame, region: str) -> list[str]:
     shared = [c for c in f.columns if c.startswith(("ws_", "wd_"))] + ["ws3_mean"]
     shared += [c for c in ("ws3_cap",) if c in f]
     shared += [c for c in f.columns if c.startswith(("g_ws", "g_wd", "e_ws", "e_wd"))]
-    if train.USE_BALANCE:  # sun and demand drivers, as for the statewide model
+    if "wind" in train.BALANCE_TARGETS:  # sun and demand drivers, as for the statewide model
         shared += [c for c in ("ghi_cap", "ghi_mean", *train.BALANCE_LOAD) if c in f]
     return ["hour", "doy_sin", "doy_cos", *own, *dict.fromkeys(shared), "y_lag48", "y_lag168"]
 

@@ -173,4 +173,15 @@ sun and demand drivers. Our own weather forecasts only.
 | Wind + balance | **1,709 MW** (-45; -64 to -25) | **2,243 MW** (-27; -48 to -6) |
 | ERCOT | solar 1,032 / wind 1,776 | solar 761 / wind 1,540 |
 
-Holdout check pending. Backtest numbers are optimistic (choices tuned on 2026).
+Frozen holdout (2025-11-01..12-31, 61 days, first use), balance minus v3:
+
+| Holdout | Delivered output | Could have produced |
+|---|---|---|
+| Solar | **-116 MW** (-227 to -34) better | +51 MW (-29 to +153) not clearly different |
+| Wind | -18 MW (-70 to +32) not clearly different | +20 MW (-2 to +40) not clearly different |
+
+Decision: **lgbm-v4 = balance features for solar only.** Wind's full-year gain did not
+hold on the holdout (Nov-Dec has little curtailment, where balance helps most), so
+wind stays as v3. Holdout scores for context: solar 738 vs ERCOT 661 delivered,
+884 vs 578 potential; wind 1,953 vs 1,677 delivered, 2,452 vs 1,688 potential.
+Backtest numbers are optimistic (choices tuned on 2026).

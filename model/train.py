@@ -46,9 +46,12 @@ TRAIN_WINDOW = timedelta(days=365)
 # Grid balance: give solar the wind and demand drivers, and wind the sun and demand
 # drivers, so each model can tell when supply will outrun demand (curtailment).
 # Only our own weather forecasts, nothing from ERCOT. Backtest switch --balance.
-USE_BALANCE = False
+# v4: solar only (wind's full-year gain didn't hold on the 2025-11/12 holdout).
+BALANCE_TARGETS: set[str] = {"solar"}
 BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
-VERSION = "lgbm-v3"  # v3: ECMWF wind + regional wind models (2026-12-13); v2: NBM for load
+# v4: grid-balance features for solar (2026-12-13); v3: ECMWF wind + regional wind
+# models (2026-12-13); v2: NBM for load
+VERSION = "lgbm-v4"
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:
@@ -81,7 +84,7 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
             + morning
         )
         other = ["ghi_cap", "ghi_mean"]
-    if USE_BALANCE:
+    if target in BALANCE_TARGETS:
         extra = [c for c in other + BALANCE_LOAD if c in columns and c not in cols]
         cols += list(dict.fromkeys(extra))
     return cols

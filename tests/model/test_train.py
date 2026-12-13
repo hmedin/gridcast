@@ -22,14 +22,16 @@ def test_balance_adds_the_other_source_and_demand_drivers_only_when_on():
         "cdh",
         "hdh",
     ]
+    saved = train.BALANCE_TARGETS
+    train.BALANCE_TARGETS = set()
     base = train.feature_columns("solar", cols)
     assert "ws3_cap" not in base and "t_w" not in base
-    train.USE_BALANCE = True
+    train.BALANCE_TARGETS = {"solar", "wind"}
     try:
         solar = train.feature_columns("solar", cols)
         wind = train.feature_columns("wind", cols)
     finally:
-        train.USE_BALANCE = False
+        train.BALANCE_TARGETS = saved
     assert {"ws3_cap", "t_w", "cdh", "dow"} <= set(solar)
     assert {"ghi_cap", "hdh", "holiday"} <= set(wind)
     assert len(solar) == len(set(solar)) and len(wind) == len(set(wind))
@@ -56,10 +58,16 @@ def test_balance_reaches_the_regional_wind_models():
             "y_lag168",
         ]
     )
-    assert "ghi_cap" not in wind_regions.region_columns(f, "WEST")
-    train.USE_BALANCE = True
+    saved = train.BALANCE_TARGETS
+    train.BALANCE_TARGETS = {"solar"}
     try:
+        assert "ghi_cap" not in wind_regions.region_columns(f, "WEST")
+        train.BALANCE_TARGETS = {"solar", "wind"}
         cols = wind_regions.region_columns(f, "WEST")
     finally:
-        train.USE_BALANCE = False
+        train.BALANCE_TARGETS = saved
     assert {"ghi_cap", "t_w", "cdh", "dow"} <= set(cols)
+
+
+def test_v4_uses_balance_for_solar_only():
+    assert train.BALANCE_TARGETS == {"solar"}
