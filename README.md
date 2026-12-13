@@ -1,0 +1,110 @@
+# gridcast
+
+**Can a model built only on public data forecast the Texas grid as well as ERCOT does?**
+
+Every morning, gridcast forecasts the next operating day hour by hour for three targets:
+Texas **electricity demand (load)**, **solar** generation and **wind** generation. Each
+forecast is locked before 10:00 AM Central the day before, then graded against what
+actually happened and against **ERCOT's own day-ahead forecast**. Success means matching
+or beating ERCOT's error over a rolling 30 days.
+
+Live dashboard: **https://gridcast.hmedin.dev**
+
+The dashboard also tracks curtailment, prices, battery behaviour, grid tightness, a
+next-day price-risk outlook, a map of Texas wind and solar, and the cleanest hours to
+charge an EV.
+
+## How it works
+
+```
+ERCOT (gridstatus) ──┐                         ┌──► 9:40 CT  issue: train + lock tomorrow's forecast
+NOAA HRRR, NBM, NWS ─┼──► worker on Lightsail ─┼──► 10:02 CT snapshot ERCOT's day-ahead forecast
+EIA-860M plants ─────┘    (APScheduler)        └──► hourly   grade finished days
+                                │
+                                ▼
+          Postgres (Supabase) + Parquet archive (S3 bucket)
+                                │
+                                ▼
+            FastAPI (api/) ──► React dashboard (web/), behind nginx
+```
+
+- **Data:**
+  - ERCOT load, fuel mix, prices, solar/wind actuals and forecasts, outages and reserves.
+  - Weather forecasts from NOAA (HRRR model at 40 Texas points, National Blend of Models
+    at 29 airports) and NWS.
+  - The location of every wind and solar plant from EIA.
+  - A watcher checks ERCOT's posting lists every minute, so reports are fetched as soon as
+    they appear.
+- **Model:** one LightGBM model per target. It's trained on the 365 days ending two days
+  before the target day, with weather forecasts as inputs (never observed weather). Solar
+  and wind are modelled as a share of fleet capacity, so fleet growth carries through.
+  Each forecast includes an 80% range.
+- **Honest scoring:**
+  - Forecasts are append-only; the database rejects edits and deletes.
+  - ERCOT is compared using its newest forecast published before our 10:00 lock, on the
+    same hours.
+  - A simple baseline (same hour last week, adjusted for weather) is kept as a permanent
+    benchmark.
+
+## Where it stands
+
+Full-year walk-forward backtest (Jan 1 – Dec 11, 2026). Details and every experiment are
+in [docs/BACKTEST.md](docs/BACKTEST.md).
+
+| Target | gridcast | ERCOT day-ahead | Baseline |
+|---|---|---|---|
+| Load (MAPE) | 2.38% | **1.78%** | 4.35% |
+| Solar (MAE) | 1,187 MW | **1,032 MW** | 1,906 MW |
+| Wind (MAE) | 2,058 MW | **1,776 MW** | 4,676 MW |
+
+ERCOT is still ahead on all three; gridcast beats the baseline by a wide margin and wins
+some 30-day stretches on solar and wind. Live forecasting started on 2026-12-13
+(model `lgbm-v2`).
+
+## Running it
+
+Requires Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20+ for the dashboard,
+and a Postgres database. Copy `.env.example` to `.env` and fill in `DATABASE_URL`, the
+ERCOT API credentials and the archive bucket settings.
+
+```bash
+uv sync                                              # install
+uv run alembic upgrade head                          # create the tables
+uv run python -m pipeline.backfill --start 2022-01-01  # history (resumable)
+uv run python -m pipeline.scheduler                  # the always-on worker
+uv run python -m model.backtest --target load --start 2026-01-01
+uv run python -m model.issue --dry-run --day 2026-12-13
+uv run uvicorn api.main:app --port 8000              # API
+cd web && npm install && npm run dev                 # dashboard (proxies /api to :8000)
+uv run pytest && uv run ruff check .                 # tests and lint
+```
+
+Deployment to the server is described in [deploy/README.md](deploy/README.md).
+
+## Layout
+
+| Folder | What's in it |
+|---|---|
+| `pipeline/` | ingest jobs, posting watcher, weather (HRRR, NBM, NWS), backfill, archive, backups, scheduler |
+| `model/` | features, baselines, training, issue, grade, backtest, metrics, carbon and price-risk rules |
+| `db/` | SQLAlchemy models and Alembic migrations |
+| `app/` | dashboard queries shared by the API |
+| `api/` | FastAPI JSON API |
+| `web/` | React + TypeScript dashboard (Vite, ECharts) |
+| `deploy/` | systemd units, nginx config, setup and update scripts |
+| `docs/` | plan and status (`PLAN.md`), backtest results (`BACKTEST.md`) |
+| `tests/` | pytest, mirroring the folders above |
+
+Project rules (no leakage, append-only forecasts, metrics) are in [CLAUDE.md](CLAUDE.md).
+
+## Data sources
+
+- **ERCOT**, via [gridstatus](https://github.com/gridstatus/gridstatus) and ERCOT's public
+  API: system and zonal load, the 7-day load forecast, solar and wind actuals and
+  forecasts (system and by region), fuel mix, settlement point prices, reserves and
+  outages.
+- **NOAA:** HRRR forecasts and the National Blend of Models from the AWS Open Data
+  archive; NWS gridpoint forecasts and observations.
+- **EIA-860M:** monthly generator inventory.
+- **US Census** boundaries for the map; the `holidays` library; emission factors
+  documented in `model/emission_factors.py`.

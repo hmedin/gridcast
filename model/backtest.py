@@ -15,12 +15,13 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from model import baselines, features, train, zones
+from model import baselines, features, train, wind_regions, zones
 from model.metrics import coverage, mae, mape, potential
 from pipeline.config import CT, DATA_DIR
 
 MIN_TRAIN_DAYS = 60
 USE_ZONES = False  # load as the sum of per-zone models (A/B with --zones)
+USE_WIND_REGIONS = False  # wind as the sum of per-region models (--wind-regions)
 
 
 def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.DataFrame:
@@ -44,6 +45,11 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
             model, b, trained_for = train.fit(tr, target), baselines.fit(tr, target), d
             rng = train.fit_range(tr, target)
             zmodels = zones.fit(tr, h.zone_load) if target == "load" and USE_ZONES else None
+            rmodels = (
+                wind_regions.fit(tr, h.wind_region)
+                if target == "wind" and USE_WIND_REGIONS
+                else None
+            )
         res = pd.DataFrame(index=test.index)
         res["day"] = d
         res["actual"] = test["y"]
@@ -52,6 +58,8 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
             if zmodels
             else train.predict(model, test, target)
         )
+        if rmodels:
+            res["gridcast"] = wind_regions.predict(rmodels, test, h.wind_region)
         res["p10"], res["p90"] = train.predict_range(rng, test, target)
         res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
         res["ercot"] = ercot.reindex(test.index)
@@ -122,6 +130,7 @@ def main() -> None:
     p.add_argument("--load-delta", action="store_true", help="learn load as change from D-7")
     p.add_argument("--linear-tree", action="store_true", help="linear models in tree leaves")
     p.add_argument("--zones", action="store_true", help="load as the sum of per-zone models")
+    p.add_argument("--wind-regions", action="store_true", help="wind as the sum of region models")
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
     p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
@@ -156,9 +165,11 @@ def main() -> None:
         train.HALF_LIFE_DAYS = {}
     if a.no_nbm:
         features.USE_NBM = False
+    global USE_ZONES, USE_WIND_REGIONS
     if a.zones:
-        global USE_ZONES
         USE_ZONES = True
+    if a.wind_regions:
+        USE_WIND_REGIONS = True
     if a.load_delta:
         train.LOAD_TARGET = "delta"
     if a.linear_tree:

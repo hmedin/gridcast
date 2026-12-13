@@ -260,3 +260,24 @@ def test_nbm_features_use_only_runs_posted_before_issue():
     out = nbm_features(pd.concat([good, late]), day, hours)
     assert np.allclose(out["nbm_t_w"], 30.0) and np.allclose(out["nbm_cdh"], 30.0 - 18.3)
     assert nbm_features(late, day, hours)["nbm_t_w"].isna().all()
+
+
+def test_wind_region_of_known_places():
+    from model.features import wind_region_of
+
+    lat = np.array(
+        [35.2, 27.5, 27.8, 32.0, 32.8]
+    )  # Amarillo, Laredo area, Corpus coast, Midland area, DFW
+    lon = np.array([-101.8, -99.4, -97.2, -102.0, -97.0])
+    assert list(wind_region_of(lat, lon)) == ["PANHANDLE", "SOUTH", "COASTAL", "WEST", "NORTH"]
+
+
+def test_region_capacity_only_before_issue():
+    from model.wind_regions import region_capacity
+
+    day = date(2026, 7, 15)
+    cutoff = pd.Timestamp(issue_time(day))
+    idx = pd.date_range(cutoff - pd.Timedelta(days=40), cutoff + pd.Timedelta(days=2), freq="h")
+    hsl = pd.Series(1000.0, index=idx)
+    hsl[hsl.index >= cutoff] = 9999.0
+    assert region_capacity(hsl, day) == 1000.0

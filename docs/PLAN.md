@@ -3,7 +3,7 @@
 CLAUDE.md holds the rules; this file holds the plan and where we are. Keep it
 updated at the end of each step so any session (local or cloud) can pick up.
 
-## Status (2026-12-12)
+## Status (2026-12-13)
 | Step | State |
 |---|---|
 | 1. Scaffold (uv, Python 3.12, layout) | done |
@@ -12,7 +12,7 @@ updated at the end of each step so any session (local or cloud) can pick up.
 | 4. Deploy the worker to Lightsail (moved up so jobs run with the PC off) | done: live at 52.203.79.120 since 2026-12-12 23:17 UTC, peak 297 MB |
 | 5. Backfill history | done on the PC 2026-12-12: hourly load since 2022; ERCOT day-ahead snapshots, HRRR, prices and fuel mix for 2026-06-12 onward (fuel mix through 2026-11-30, ERCOT's yearly file updates ~monthly). Known source gap: no ERCOT hourly load for 2025-12-04. Option: extend HRRR another 6 months. |
 | 6. Model + backtest, one target at a time | **first round done**: full-year walk-forward backtest (Jan–Dec 2026, 365-day training) and 7 experiments; still behind ERCOT on all 3, well ahead of the baseline. Results and next ideas in `docs/BACKTEST.md`. |
-| 7. Issue + grade | todo |
+| 7. Issue + grade | **live** since 2026-12-13: model.issue locks tomorrow at 9:40 CT (retries 9:47, 9:54), ERCOT snapshot 10:02, model.grade hourly. Model `lgbm-v2` (NBM added to load). |
 | 8. Dashboard behind nginx | done: React (web/) + FastAPI (api/) at https://gridcast.hmedin.dev since 2026-12-12; Streamlit retired and removed. Fills in our model once steps 6-7 land. |
 
 ## Decisions already made

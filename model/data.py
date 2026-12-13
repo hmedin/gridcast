@@ -25,6 +25,7 @@ class History:
     plants: pd.DataFrame = field(default_factory=pd.DataFrame)  # EIA-860M wind/solar generators
     zone_load: pd.DataFrame = field(default_factory=pd.DataFrame)  # hourly MW, one column per zone
     nbm: pd.DataFrame = field(default_factory=pd.DataFrame)  # NBM station rows (pipeline.nbm)
+    wind_region: pd.DataFrame = field(default_factory=pd.DataFrame)  # region, actual_mw, hsl_mw
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -77,6 +78,16 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         "run_time",
         "valid_time",
     )
+    wind_region = _utc(
+        _q(
+            engine,
+            "SELECT interval_start, region, actual_mw, hsl_mw FROM ercot_wind_region "
+            "WHERE interval_start >= :a AND interval_start < :b",
+            a=a,
+            b=b,
+        ),
+        "interval_start",
+    )
     ercot = _utc(
         _q(
             engine,
@@ -117,6 +128,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         ercot=ercot,
         zone_load=zone_load,
         nbm=nbm,
+        wind_region=wind_region,
     )
 
 

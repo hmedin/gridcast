@@ -69,6 +69,21 @@ def plant_weights(plants: pd.DataFrame, target: str, day: date) -> pd.Series:
     return w / w.sum()
 
 
+def wind_region_of(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    """Approximate ERCOT wind region (NP4-742-CD) of each plant from its location."""
+    lat, lon = np.asarray(lat, float), np.asarray(lon, float)
+    return np.select(
+        [
+            (lat >= 33.9) & (lon <= -99.5),
+            ((lat < 28.9) & (lon > -97.9)) | ((lat < 29.9) & (lon > -96.5)),
+            lat < 29.5,
+            lon < -99.0,
+        ],
+        ["PANHANDLE", "COASTAL", "SOUTH", "WEST"],
+        default="NORTH",
+    )
+
+
 def weighted(values: pd.DataFrame, weights: pd.Series) -> pd.Series:
     """Weighted mean across points; points with missing values drop out per hour."""
     cols = [c for c in weights.index if c in values]
@@ -147,6 +162,12 @@ def weather_features(wx: pd.DataFrame, weights: dict[str, pd.Series] | None = No
         r = np.deg2rad(wx["wind_dir_80m"])
         out["wd_sin_cap"] = weighted(np.sin(r), w)
         out["wd_cos_cap"] = weighted(np.cos(r), w)
+    for key, w in weights.items():
+        if key.startswith("wind_") and len(w):
+            r = key.removeprefix("wind_")
+            ws = wx["wind_speed_80m"]
+            out[f"ws_cap_{r}"] = weighted(ws, w)
+            out[f"ws3_cap_{r}"] = weighted(ws.clip(upper=WIND_CAP_MS) ** 3, w)
     if len(w := weights.get("solar", ())):
         out["ghi_cap"] = weighted(wx["ghi_wm2"], w)
         out["cc_cap"] = weighted(wx["cloud_pct"], w)
@@ -230,6 +251,10 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     run, wx = picked
     hours = operating_day_hours(day)
     weights = {t: plant_weights(h.plants, t, day) for t in ("wind", "solar")}
+    if target == "wind" and not h.plants.empty:
+        reg = wind_region_of(h.plants["lat"], h.plants["lon"])
+        for r in np.unique(reg):
+            weights[f"wind_{r}"] = plant_weights(h.plants[reg == r], "wind", day)
     f = pd.concat([calendar_features(hours), weather_features(wx, weights)], axis=1)
     f["sun_elev"] = sun_elevation(hours)
     if USE_NBM and target == "load":

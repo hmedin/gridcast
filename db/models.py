@@ -57,6 +57,17 @@ class ErcotLoadZone(Base):
     pulled_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
 
 
+class ErcotWindRegion(Base):
+    """ERCOT hourly wind actual output and HSL per geographic region (NP4-742-CD)."""
+
+    __tablename__ = "ercot_wind_region"
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    region: Mapped[str] = mapped_column(String(10), primary_key=True)
+    actual_mw: Mapped[float | None] = mapped_column(Float)
+    hsl_mw: Mapped[float | None] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
 class ErcotFuelMix(Base):
     """Generation by fuel, 5-minute, long format (one row per fuel)."""
 

@@ -1,0 +1,104 @@
+"""ERCOT hourly wind output and HSL by geographic region (NP4-742-CD), for per-region
+wind models (docs/BACKTEST.md suggestion 5).
+
+Each day's last posting (around 23:55 CT) carries that day's hourly actuals, so the
+backfill takes one posting per day from ERCOT's archive API.
+
+    uv run python -m pipeline.wind_region --start 2024-11-01 --end 2026-12-13
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import time
+from datetime import date, timedelta
+
+import pandas as pd
+from sqlalchemy import text
+
+from db.models import ErcotWindRegion
+from db.session import get_engine
+from db.upsert import dedupe, upsert
+from pipeline.config import operating_day_hours
+from pipeline.jobs import setup_logging, with_retries
+
+log = logging.getLogger("gridcast")
+REGIONS = ("PANHANDLE", "COASTAL", "SOUTH", "WEST", "NORTH")
+
+
+def region_rows(df: pd.DataFrame, day: date) -> list[dict]:
+    """Rows for ``day``'s hours: actual output (GEN) and HSL per region."""
+    hours = set(operating_day_hours(day))
+    starts = pd.to_datetime(df["Interval Start"], utc=True)
+    rows = []
+    for region in REGIONS:
+        gen, hsl = f"GEN {region}", f"HSL {region}"
+        if gen not in df:
+            continue
+        for t, g, h in zip(
+            starts, df[gen], df.get(hsl, pd.Series(index=df.index, dtype=float)), strict=True
+        ):
+            if t in hours and pd.notna(g):
+                rows.append(
+                    {
+                        "interval_start": t.to_pydatetime(),
+                        "region": region,
+                        "actual_mw": float(g),
+                        "hsl_mw": None if pd.isna(h) else float(h),
+                    }
+                )
+    return rows
+
+
+def backfill(engine, start: date, end: date) -> None:
+    from pipeline.ercot_history import api_client
+
+    with engine.connect() as conn:
+        have = {
+            r[0]
+            for r in conn.execute(
+                text(
+                    "SELECT (interval_start AT TIME ZONE 'America/Chicago')::date d "
+                    "FROM ercot_wind_region "
+                    "GROUP BY 1 HAVING count(*) >= 5 * 23"
+                )
+            )
+        }
+    days = [
+        start + timedelta(days=k)
+        for k in range((end - start).days)
+        if start + timedelta(days=k) not in have
+    ]
+    log.info("wind_region: %d days to fetch", len(days))
+    api = api_client()
+    for i, d in enumerate(days, 1):
+        a = pd.Timestamp(d, tz="US/Central") + pd.Timedelta(hours=23)
+        try:
+            df = with_retries(
+                api.get_wind_actual_and_forecast_by_geographical_region_hourly,
+                a,
+                end=a + pd.Timedelta(minutes=59),
+            )
+            rows = dedupe(region_rows(df, d), ["interval_start", "region"])
+            with engine.begin() as conn:
+                upsert(conn, ErcotWindRegion, rows)
+        except Exception as exc:  # noqa: BLE001 - logged, the next run retries the day
+            log.warning("wind_region %s failed: %s", d, exc)
+            continue
+        if i % 30 == 0 or not rows:
+            log.info("wind_region %s: %d rows (%d/%d)", d, len(rows), i, len(days))
+        time.sleep(1.0)  # stay under the API's rate limit
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--start", type=date.fromisoformat, required=True)
+    p.add_argument("--end", type=date.fromisoformat, required=True)
+    a = p.parse_args()
+    setup_logging()
+    backfill(get_engine(), a.start, a.end)
+
+
+if __name__ == "__main__":
+    main()
