@@ -1,0 +1,20 @@
+[Unit]
+Description=gridcast JSON API (FastAPI behind nginx)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gridcast
+Group=gridcast
+WorkingDirectory=/opt/gridcast/app
+EnvironmentFile=/etc/gridcast.env
+Environment=PYTHONUNBUFFERED=1
+# localhost only; nginx serves it under https://gridcast.hmedin.dev/api
+ExecStart=/opt/gridcast/.local/bin/uv run --frozen --no-dev uvicorn api.main:app \
+    --host 127.0.0.1 --port 8001 --workers 1 --proxy-headers
+Restart=always
+RestartSec=5
+MemoryHigh=300M
+
+[Install]
+WantedBy=multi-user.target
