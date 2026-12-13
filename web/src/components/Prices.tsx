@@ -28,7 +28,7 @@ export function Prices() {
             format={(v) => `${fmtPrice(v)}/MWh`} yFormat={(v) => `$${v}`}
             series={[
               { key: 'da', name: 'Day-ahead (hourly)', color: t.bar, kind: 'step', width: 2 },
-              { key: 'rt', name: 'Real-time (15 min)', color: t.ercot, kind: 'step', width: 1.5 },
+              { key: 'rt', name: 'Real-time (15 min)', color: t.alt, kind: 'step', width: 1.5 },
             ]} />
         )}
       </Loadable>

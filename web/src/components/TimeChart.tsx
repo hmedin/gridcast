@@ -153,9 +153,10 @@ export function TimeChart(props: {
       step: s.kind === 'step' ? 'end' : false,
       stack: props.stacked ? 'a' : undefined,
       stackStrategy: 'samesign',
-      lineStyle: { color: s.color, width: props.stacked ? 0 : s.width ?? 2, type: s.kind === 'dash' ? [5, 4] : 'solid' },
+      // stacked layers: a thin panel-coloured edge keeps a gap between neighbouring fills
+      lineStyle: props.stacked ? { color: t.panel, width: 1.5 } : { color: s.color, width: s.width ?? 2, type: s.kind === 'dash' ? [5, 4] : 'solid' },
       itemStyle: { color: s.color, borderColor: t.panel, borderWidth: 2 },
-      areaStyle: props.stacked ? { color: s.color, opacity: 0.9 } : undefined,
+      areaStyle: props.stacked ? { color: s.color, opacity: t.dark ? 0.72 : 0.8 } : undefined,
       emphasis: { disabled: true },
       z: s.kind === 'dash' ? 2 : 3,
     }))
@@ -167,7 +168,13 @@ export function TimeChart(props: {
         animation: false, symbol: 'circle', symbolSize: 8,
         itemStyle: { color: t.ink, borderColor: t.panel, borderWidth: 2 },
         label: { position: 'top', color: t.ink, fontSize: 11, fontWeight: 600, distance: 6 },
-        data: marks.map((m) => ({ coord: [Date.parse(m.x), m.y], value: m.label, label: { formatter: m.label } })),
+        // a label near either edge grows inward, so it never runs over the axis labels
+        data: marks.map((m) => {
+          const x = Date.parse(m.x)
+          const f = x1 > x0 ? (x - x0) / (x1 - x0) : 0.5
+          const align = f < 0.2 ? 'left' : f > 0.8 ? 'right' : 'center'
+          return { coord: [x, m.y], value: m.label, label: { formatter: m.label, align, offset: [align === 'left' ? -4 : align === 'right' ? 4 : 0, 0] } }
+        }),
       },
     } as never)
     series.push({ id: '__guide', name: '', type: 'line', data: [], silent: true, markLine: { symbol: 'none', silent: true, animation: false, data: [] } } as never)
@@ -218,7 +225,7 @@ export function TimeChart(props: {
           borderColor: t.grid, backgroundColor: 'transparent', fillerColor: t.dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)',
           showDetail: false, brushSelect: false, minValueSpan: 3 * 3.6e6,
           dataBackground: { lineStyle: { color: t.ink2, opacity: 0.5, width: 1 }, areaStyle: { color: t.ink2, opacity: 0.08 } },
-          selectedDataBackground: { lineStyle: { color: t.gridcast, opacity: 0.9, width: 1 }, areaStyle: { color: t.gridcast, opacity: 0.15 } },
+          selectedDataBackground: { lineStyle: { color: t.ink2, opacity: 0.9, width: 1 }, areaStyle: { color: t.ink2, opacity: 0.18 } },
           handleIcon: 'path://M-3,-9h6a3,3 0 0 1 3,3v12a3,3 0 0 1 -3,3h-6a3,3 0 0 1 -3,-3v-12a3,3 0 0 1 3,-3z',
           handleSize: '90%', handleStyle: { color: t.panel, borderColor: t.ink2, borderWidth: 1.2 },
           moveHandleSize: 0, emphasis: { handleStyle: { borderColor: t.ink } },

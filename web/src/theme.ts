@@ -13,6 +13,7 @@ export interface ChartTheme {
   bar: string // slot 1
   barMuted: string // lighter/darker step of slot 1, for non-highlighted bars
   barStrong: string // emphasis step of slot 1
+  alt: string // slot 4 (yellow): a second series beside slot 1 that isn't gridcast or ERCOT
   fuel: Record<string, string>
   // Diverging pair from the palette: blue <-> red with a neutral grey midpoint.
   divNeg: string
@@ -45,6 +46,7 @@ export const LIGHT: ChartTheme = {
   bar: '#257de0',
   barMuted: '#b6d5f8',
   barStrong: '#1757ac',
+  alt: '#f2a600',
   fuel: {
     coal_and_lignite: '#ec4647',
     nuclear: '#6a4ce2',
@@ -70,6 +72,7 @@ export const DARK: ChartTheme = {
   bar: '#338ced',
   barMuted: '#1b4a7e',
   barStrong: '#84b9f3',
+  alt: '#d28e05',
   fuel: {
     coal_and_lignite: '#eb6263',
     nuclear: '#9887ef',
