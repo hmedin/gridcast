@@ -70,7 +70,8 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
         weather += pref("heat_")  # with t_prev24 (via "t_"), only when features.USE_HEAT
         weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
-        out = CALENDAR + weather + lags + [c for c in LOAD_EXTRA if c in columns]
+        extra = LOAD_EXTRA + [c for g in sorted(LOAD_FEATS) for c in LOAD_FEAT_COLS[g]]
+        out = CALENDAR + weather + lags + [c for c in extra if c in columns]
         return [c for c in out if not dropped(c)]
     if target == "solar":
         cols = (
@@ -126,6 +127,13 @@ BIAS_BY_HOUR = False
 LOAD_EXTRA: list[str] = []
 # Experiment (backtest --load-drop): input groups left out of the load models.
 LOAD_DROP: set[str] = set()  # of {"stations", "lags", "season"}
+# Experiment (backtest --load-feats): extra engineered load inputs.
+LOAD_FEATS: set[str] = set()  # of {"holidays", "cold", "sun"}
+LOAD_FEAT_COLS = {
+    "holidays": ["xmas_period", "near_holiday", "spring_break"],
+    "cold": ["ws_load", "chill"],
+    "sun": ["ghi_load", "cc_load"],
+}
 
 
 def dropped(c: str) -> bool:

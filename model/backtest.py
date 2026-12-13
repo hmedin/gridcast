@@ -153,6 +153,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "BIAS_BY_HOUR": train.BIAS_BY_HOUR,
             "LOAD_EXTRA": train.LOAD_EXTRA,
             "LOAD_DROP": sorted(train.LOAD_DROP),
+            "LOAD_FEATS": sorted(train.LOAD_FEATS),
             "LOAD_MONOTONE": train.LOAD_MONOTONE,
             "LOAD_HUBER": train.LOAD_HUBER,
             "CURVES": __import__("model.load_hybrid").load_hybrid.CURVES,
@@ -214,6 +215,7 @@ def main() -> None:
     p.add_argument("--curves-third", action="store_true", help="load: 3-way plain/curves/hybrid")
     p.add_argument("--train-days", type=int, help="training window in days (default 365)")
     p.add_argument("--load-drop", default="", help="load: comma list of stations,lags,season")
+    p.add_argument("--load-feats", default="", help="load: comma list of holidays,cold,sun")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
@@ -307,6 +309,8 @@ def main() -> None:
         features.USE_ECMWF = True
         model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"
         model_data.EXTRA_SOURCES.add(model_data.ECMWF_SOURCE)
+    if a.load_feats:
+        train.LOAD_FEATS = set(a.load_feats.split(","))
     if a.load_drop:
         train.LOAD_DROP = set(a.load_drop.split(","))
     if a.train_days:

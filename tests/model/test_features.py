@@ -424,3 +424,31 @@ def test_region_columns_include_second_source_wind():
     )
     cols = region_columns(f, "WEST")
     assert "e_ws_cap" in cols and "e_wd_sin_cap" in cols and "g_t_w" not in cols
+
+
+def test_holiday_period_flags():
+    from datetime import date as _d
+
+    from model.features import holiday_period, near_holiday
+
+    assert holiday_period(_d(2026, 12, 24)) and holiday_period(_d(2027, 1, 2))
+    assert not holiday_period(_d(2026, 12, 19)) and not holiday_period(_d(2027, 1, 3))
+    assert near_holiday(_d(2026, 1, 20))  # Tuesday after MLK Day
+    assert not near_holiday(_d(2026, 1, 19))  # the holiday itself
+    assert not near_holiday(_d(2026, 11, 28))  # a weekend day
+
+
+def test_load_feats_switch_adds_columns():
+    from model import train
+
+    cols = ["hour", "t_w", "xmas_period", "near_holiday", "spring_break", "ws_load", "chill"]
+    cols += ["ghi_load", "cc_load"]
+    saved = set(train.LOAD_FEATS)
+    try:
+        assert "chill" not in train.feature_columns("load", cols)
+        train.LOAD_FEATS = {"holidays", "cold", "sun"}
+        got = train.feature_columns("load", cols)
+        assert {"xmas_period", "near_holiday", "spring_break", "ws_load", "chill"} <= set(got)
+        assert {"ghi_load", "cc_load"} <= set(got)
+    finally:
+        train.LOAD_FEATS = saved

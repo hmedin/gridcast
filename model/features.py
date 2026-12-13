@@ -114,9 +114,26 @@ def calendar_features(hours: pd.DatetimeIndex) -> pd.DataFrame:
             "holiday": [int(d in _TX_HOLIDAYS) for d in local.date],
             "doy_sin": np.sin(2 * np.pi * doy / 365.25),
             "doy_cos": np.cos(2 * np.pi * doy / 365.25),
+            # holiday periods (load experiment, used only with train.LOAD_FEATS "holidays")
+            "xmas_period": [int(holiday_period(d)) for d in local.date],
+            "near_holiday": [int(near_holiday(d)) for d in local.date],
+            "spring_break": [int(d.month == 3 and 8 <= d.day <= 21) for d in local.date],
         },
         index=hours,
     )
+
+
+def holiday_period(d) -> bool:
+    """Dec 20 - Jan 2: offices and schools thin out around Christmas and New Year."""
+    return (d.month == 12 and d.day >= 20) or (d.month == 1 and d.day <= 2)
+
+
+def near_holiday(d) -> bool:
+    """A non-holiday weekday next to a holiday (bridge days, e.g. the Friday after
+    Thanksgiving)."""
+    if d in _TX_HOLIDAYS or d.weekday() >= 5:
+        return False
+    return any((d + timedelta(days=k)) in _TX_HOLIDAYS for k in (-1, 1))
 
 
 def sun_elevation(hours: pd.DatetimeIndex) -> pd.Series:
@@ -151,6 +168,17 @@ def weather_features(wx: pd.DataFrame, weights: dict[str, pd.Series] | None = No
     out["td_w"] = weighted_load_temp(wx, "dewpoint_c")
     out["cdh"] = (t - BALANCE_C).clip(lower=0)
     out["hdh"] = (BALANCE_C - t).clip(lower=0)
+    # wind over the load centres x cold: wind chill drives heating load (load experiment,
+    # used only with train.LOAD_FEATS "cold")
+    if ("wind_speed_80m", ROLE_POINTS["load"][0]) in wx.columns:
+        ws_load = weighted_load_temp(wx, "wind_speed_80m")
+        out["ws_load"] = ws_load
+        out["chill"] = out["hdh"] * ws_load
+    # sunlight and cloud over the load centres: rooftop solar lowers the load ERCOT
+    # sees on sunny middays (load experiment, train.LOAD_FEATS "sun")
+    if ("ghi_wm2", ROLE_POINTS["load"][0]) in wx.columns:
+        out["ghi_load"] = weighted_load_temp(wx, "ghi_wm2")
+        out["cc_load"] = weighted_load_temp(wx, "cloud_pct")
     for p in ROLE_POINTS["solar"]:
         out[f"ghi_{p}"] = wx[("ghi_wm2", p)]
         out[f"cc_{p}"] = wx[("cloud_pct", p)]

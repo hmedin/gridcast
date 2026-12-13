@@ -279,3 +279,11 @@ Offline (not yet a model switch): correcting each day with our last 14 days' err
 coefficients fitted on past days only: Mar-Dec MAPE 1.88% -> 1.79% (-65 MW, -120 to
 -17). Live it needs 14 days of locked forecasts and the 5-minute load the worker
 already stores.
+
+Engineered load inputs vs v7 (full year, 7-day blocks), all switches off:
+
+| Inputs (--load-feats) | MAPE | vs v7 (MW) | Verdict |
+|---|---|---|---|
+| holidays: Dec 20-Jan 2, days next to holidays, spring break | 1.90% | -0.3 (-6 to +6) | no; test year holds only Jan 1-2 of the Christmas period, retest in January |
+| cold: wind over load centres, wind x heating degree-hours | 1.89% | -8 (-17 to +1) | no; retest after this winter |
+| sun: sunlight and cloud over load centres (rooftop solar) | 1.89% | -2 (-10 to +6) | no |
