@@ -99,16 +99,22 @@ def _s3():
     return boto3.client("s3", config=Config(signature_version=UNSIGNED), region_name="us-east-1")
 
 
+def candidate_runs(day: date) -> list[datetime]:
+    """Runs that can serve ``day``, newest first: D-1's 12Z, 06Z and 00Z, then D-2's
+    18Z. NOAA sometimes posts a bulletin hours late; an older run that was already
+    posted still covers all of D (the bulletins run about three days ahead)."""
+    prev = datetime(day.year, day.month, day.day, tzinfo=UTC) - timedelta(days=1)
+    return [prev + timedelta(hours=h) for h in (12, 6, 0, -6)]
+
+
 def run_for_day(client, day: date) -> tuple[datetime, str] | None:
-    """(run time, key) of the newest of D-1's 12Z/06Z bulletins posted before issue time."""
-    prev = day - timedelta(days=1)
+    """(run time, key) of the newest candidate bulletin posted before issue time."""
     cutoff = issue_time(day)
-    for hh in (12, 6):
-        key = f"blend.{prev:%Y%m%d}/{hh:02d}/text/blend_nbstx.t{hh:02d}z"
-        r = client.list_objects_v2(Bucket=BUCKET, Prefix=key)
-        objs = r.get("Contents", [])
+    for run in candidate_runs(day):
+        key = f"blend.{run:%Y%m%d}/{run:%H}/text/blend_nbstx.t{run:%H}z"
+        objs = client.list_objects_v2(Bucket=BUCKET, Prefix=key).get("Contents", [])
         if objs and objs[0]["LastModified"] < cutoff:
-            return datetime(prev.year, prev.month, prev.day, hh, tzinfo=UTC), key
+            return run, key
     return None
 
 
