@@ -144,3 +144,49 @@ def test_load_zone_rows_one_row_per_zone_and_hour():
     rows = load_zone_rows(df)
     assert len(rows) == 15 and {r["zone"] for r in rows} == set(LOAD_ZONES.values())
     assert rows[0]["interval_start"].isoformat() == "2026-12-10T06:00:00+00:00"
+
+
+def test_renewables_blank_hsl_and_forecast_around_the_fall_back_hour():
+    # 2026-11-01: ERCOT's raw file sums the repeated 01:00 hour's HSL into the
+    # second copy (11,386 MW vs ~5,000 actual) and leaves the first blank
+    utc = pd.to_datetime(
+        [
+            "2026-11-01 05:00",
+            "2026-11-01 06:00",
+            "2026-11-01 07:00",
+            "2026-11-01 08:00",
+            "2026-11-01 09:00",
+        ],
+        utc=True,
+    )
+    df = pd.DataFrame(
+        {
+            "Interval Start": utc.tz_convert("US/Central"),
+            "Publish Time": [ts("2026-11-01 00:00")] * 5,
+            "GEN SYSTEM WIDE": [5079.0, 5556.0, 4993.0, 4487.0, 4379.0],
+            "HSL SYSTEM WIDE": [5254.0, None, 11386.0, 4875.0, 4695.0],
+            "STWPF SYSTEM WIDE": [5120.0, 5496.0, 5926.0, 11517.0, 5039.0],
+        }
+    )
+    actuals, forecasts = renewables_rows(df, "wind")
+    assert [a["actual_mw"] for a in actuals] == [5079.0, 5556.0, 4993.0, 4487.0, 4379.0]
+    assert [a["hsl_mw"] for a in actuals] == [5254.0, None, None, None, 4695.0]
+    assert [f["forecast_mw"] for f in forecasts] == [5120.0, 5039.0]
+
+
+def test_fall_back_hours_only_on_the_november_change():
+    from pipeline.config import fall_back_hours
+
+    t = pd.to_datetime(
+        [
+            "2026-11-01 05:00",
+            "2026-11-01 06:00",
+            "2026-11-01 07:00",
+            "2026-11-01 08:00",
+            "2026-11-01 09:00",
+            "2026-03-08 07:00",
+            "2026-11-08 07:00",
+        ],
+        utc=True,
+    )
+    assert fall_back_hours(pd.Series(t)).tolist() == [False, True, True, True, False, False, False]

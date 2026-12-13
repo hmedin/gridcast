@@ -34,6 +34,20 @@ def operating_day_hours(day: date) -> pd.DatetimeIndex:
     return pd.date_range(start, end, freq="h", inclusive="left")
 
 
+def fall_back_hours(t: pd.Series) -> pd.Series:
+    """True for UTC hour starts at 01:00 and 02:00 Central (wall clock) on the
+    November fall-back day: the repeated hour twice, then the hour after it.
+
+    ERCOT's solar/wind reports mishandle these: the repeated hour's HSL and
+    after-the-fact forecast come summed into one row with the other row blank,
+    and a posting made during the change can double the next hour's forecast.
+    """
+    t = pd.to_datetime(pd.Series(t), utc=True)
+    local = t.dt.tz_convert(CT)
+    dst_end = local.dt.month.eq(11) & local.dt.day.le(7) & local.dt.dayofweek.eq(6)
+    return (dst_end & local.dt.hour.isin([1, 2])).to_numpy()
+
+
 def issue_time(day: date) -> datetime:
     """UTC moment at which the forecast for operating day ``day`` is issued and locked."""
     local = datetime.combine(day - timedelta(days=1), ISSUE_TIME_LOCAL, tzinfo=CT)

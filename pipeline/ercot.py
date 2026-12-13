@@ -11,6 +11,7 @@ from typing import Any
 
 import pandas as pd
 
+from pipeline.config import fall_back_hours
 from pipeline.schema import require
 
 Row = dict[str, Any]
@@ -118,9 +119,14 @@ def renewables_rows(df: pd.DataFrame, target: str) -> tuple[list[Row], list[Row]
     fc_col = RENEWABLE_COLS[target]["forecast"]
     starts = _utc(df["Interval Start"])
     published = _utc(df["Publish Time"])
+    # HSL and forecasts around the fall-back hour are unreliable at the source
+    # (pipeline.config.fall_back_hours); actual generation is reported correctly
+    odd = fall_back_hours(starts)
+    hsl_col = df["HSL SYSTEM WIDE"].where(~odd)
+    fc_vals = df[fc_col].where(~odd)
     actuals, forecasts = [], []
     for t, pub, gen, hsl, fc in zip(
-        starts, published, df["GEN SYSTEM WIDE"], df["HSL SYSTEM WIDE"], df[fc_col], strict=True
+        starts, published, df["GEN SYSTEM WIDE"], hsl_col, fc_vals, strict=True
     ):
         if pd.notna(gen):
             actuals.append(
