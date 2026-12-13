@@ -257,6 +257,21 @@ class WeatherObs(Base):
 # --- Our forecasts and grades ----------------------------------------------
 
 
+class MemberBackfill(Base):
+    """Walk-forward backtest forecasts of each load-blend member (m_plain, m_curves,
+    m_hybrid), only to warm up the v8 weights until live member rows exist. Never
+    scored or shown; live member rows in ``forecast`` take precedence."""
+
+    __tablename__ = "member_backfill"
+    operating_day: Mapped[date] = mapped_column(Date, primary_key=True)
+    target: Mapped[str] = mapped_column(String(8), primary_key=True)
+    member: Mapped[str] = mapped_column(String(16), primary_key=True)
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    forecast_mw: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(Text)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
 class Forecast(Base):
     """Our locked forecasts (model 'gridcast' and the 'baseline'). APPEND-ONLY."""
 

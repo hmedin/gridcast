@@ -333,6 +333,9 @@ def grid_features(
 
 # Heat build-up for load (backtest --heat): off until a backtest shows it helps.
 USE_HEAT = False
+# Recency for the linear load models (Wang, Liu & Hong 2016): previous-24h mean and
+# max temperature as rec_* columns, which the tree models never pick up
+USE_RECENCY = False
 
 
 def heat_index_c(t_c: pd.Series, td_c: pd.Series) -> pd.Series:
@@ -355,6 +358,65 @@ def heat_index_c(t_c: pd.Series, td_c: pd.Series) -> pd.Series:
     return pd.Series((hi - 32) * 5 / 9, index=t_c.index)
 
 
+USE_FEELS = False  # load experiment (train.LOAD_FEATS "feels"), set by the backtest
+
+
+def rel_humidity(t_c, td_c):
+    """Relative humidity (%) from temperature and dewpoint (Magnus)."""
+    return 100 * np.exp(17.625 * td_c / (243.04 + td_c)) / np.exp(17.625 * t_c / (243.04 + t_c))
+
+
+def heat_index_frame(t_c: pd.DataFrame, td_c: pd.DataFrame) -> pd.DataFrame:
+    """heat_index_c applied column by column (one column per city)."""
+    return pd.DataFrame({c: heat_index_c(t_c[c], td_c[c]) for c in t_c.columns})
+
+
+def wet_bulb_c(t_c, rh):
+    """Wet-bulb temperature (C) from temperature and relative humidity (Stull 2011)."""
+    return (
+        t_c * np.arctan(0.151977 * np.sqrt(rh + 8.313659))
+        + np.arctan(t_c + rh)
+        - np.arctan(rh - 1.676331)
+        + 0.00391838 * rh**1.5 * np.arctan(0.023101 * rh)
+        - 4.686035
+    )
+
+
+def feels_frame(wx: pd.DataFrame) -> pd.DataFrame:
+    """Feels-like measures computed at each load city, then load-weighted. Averaging
+    first would understate muggy heat: heat index is strongly nonlinear."""
+    pts = [p for p in ROLE_POINTS["load"] if ("temp_c", p) in wx.columns]
+    t, td = wx["temp_c"][pts], wx["dewpoint_c"][pts]
+    rh = rel_humidity(t, td).clip(upper=100)
+    e = 6.112 * np.exp(17.67 * td / (td + 243.5))
+    per_city = {
+        "hi": heat_index_frame(t, td),
+        "wb": wet_bulb_c(t, rh),
+        "rh": rh,
+        "q": 1000 * 0.622 * e / (1013.25 - e),  # g water per kg dry air
+        "thi": t - (0.55 - 0.0055 * rh) * (t - 14.5),  # Thom's discomfort index
+    }
+    stacked = pd.concat(per_city, axis=1)
+    out = pd.DataFrame(index=wx.index)
+    for k in per_city:
+        out[f"{k}_w"] = weighted_load_temp(stacked, k)
+    out["hi_cdh"] = (out["hi_w"] - BALANCE_C).clip(lower=0)
+    out["thi_cdh"] = (out["thi_w"] - BALANCE_C).clip(lower=0)
+    out["hi_excess"] = out["hi_w"] - weighted_load_temp(wx, "temp_c")
+    return out
+
+
+def feels_buildup(h: History, day: date, hours: pd.DatetimeIndex) -> pd.Series:
+    """Mean load-weighted heat index over the two previous days, each from the run its
+    own forecast used (both posted before this day's issue time): a muggy streak."""
+    vals = []
+    for k in (1, 2):
+        got = weather_for_day(h.weather, day - timedelta(days=k))
+        if got is not None:
+            vals.append(feels_frame(got[1])["hi_w"].mean())
+    return pd.Series(np.mean(vals) if vals else np.nan, index=hours)
+
+
 def heat_features(
     weather: pd.DataFrame, run: pd.Timestamp, hours: pd.DatetimeIndex
 ) -> pd.DataFrame:
@@ -370,6 +432,15 @@ def heat_features(
     out["t_prev24"] = t.rolling(24, min_periods=12).mean().shift(1).reindex(hours)
     out["heat_idx"] = heat_index_c(t, td).reindex(hours)
     return out
+
+
+def recent_max(weather: pd.DataFrame, run: pd.Timestamp, hours: pd.DatetimeIndex) -> pd.Series:
+    """Highest load-weighted temperature over the previous 24 hours, from the day's run."""
+    span = pd.date_range(hours[0] - pd.Timedelta(hours=24), hours[-1], freq="h")
+    w = weather[(weather["run_time"] == run) & weather["valid_time"].isin(span)]
+    piv = w.pivot_table(index="valid_time", columns="point", values=["temp_c"]).reindex(span)
+    t = weighted_load_temp(piv, "temp_c")
+    return t.rolling(24, min_periods=12).max().shift(1).reindex(hours)
 
 
 def wind10_features(w10: pd.DataFrame, run: pd.Timestamp, hours: pd.DatetimeIndex) -> pd.DataFrame:
@@ -420,7 +491,7 @@ def thermal_features(
     out["enth_w"] = h.reindex(hours)
     out["enth_cool"] = (h - ENTHALPY_BASE).clip(lower=0).reindex(hours)
     for hl in (3, 12, 24):
-        out[f"t_ewm{hl}"] = t.ewm(halflife=hl, ignore_na=True).mean().reindex(hours)
+        out[f"tsm{hl}"] = t.ewm(halflife=hl, ignore_na=True).mean().reindex(hours)
     return out
 
 
@@ -439,8 +510,15 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
             weights[f"wind_{r}"] = plant_weights(h.plants[reg == r], "wind", day)
     f = pd.concat([calendar_features(hours), weather_features(wx, weights)], axis=1)
     f["sun_elev"] = sun_elevation(hours)
+    if USE_RECENCY and target == "load":
+        hf = heat_features(h.weather, run, hours)
+        f["rec_tprev24"] = hf["t_prev24"]
+        f["rec_tmaxprev24"] = recent_max(h.weather, run, hours)
     if USE_HEAT and target == "load":
         f = pd.concat([f, heat_features(h.weather, run, hours)], axis=1)
+    if USE_FEELS and target == "load":
+        f = pd.concat([f, feels_frame(wx)], axis=1)
+        f["hi_prev2d"] = feels_buildup(h, day, hours)
     if USE_THERMAL and target == "load":
         f = pd.concat([f, thermal_features(h.weather, run, hours)], axis=1)
     if target == "load" and not h.wind10.empty:

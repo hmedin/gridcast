@@ -503,3 +503,44 @@ def test_wind10_features_use_only_the_days_run():
     assert len(f) == len(hours)
     assert abs(f["ws10_load"].mean() - 5.0) < 1e-9
     assert abs(f["v10_load"].mean() - 5.0) < 1e-9 and abs(f["u10_load"].mean()) < 1e-9
+
+
+def _wx(t: float, td: float):
+    import pandas as pd
+
+    from model.features import ROLE_POINTS
+
+    idx = pd.date_range("2026-07-15 05:00", periods=3, freq="h", tz="UTC")
+    cols = pd.MultiIndex.from_tuples(
+        [(v, p) for v in ("temp_c", "dewpoint_c") for p in ROLE_POINTS["load"]]
+    )
+    vals = [t if v == "temp_c" else td for v, _ in cols]
+    return pd.DataFrame([vals] * 3, index=idx, columns=cols)
+
+
+def test_feels_like_measures():
+    from model.features import feels_frame, rel_humidity, wet_bulb_c
+
+    assert abs(rel_humidity(30.0, 30.0) - 100) < 1e-9
+    assert abs(wet_bulb_c(20.0, 50.0) - 13.7) < 0.2  # Stull's worked example
+    dry, muggy = feels_frame(_wx(35.0, 10.0)), feels_frame(_wx(35.0, 25.0))
+    assert (muggy["hi_w"] > dry["hi_w"] + 5).all()  # same heat, much worse feel
+    assert (muggy["wb_w"] > dry["wb_w"]).all() and (muggy["q_w"] > dry["q_w"]).all()
+    assert (muggy["hi_cdh"] > dry["hi_cdh"]).all()
+    assert (muggy["hi_excess"] > 0).all()
+
+
+def test_feels_per_city_differs_from_feels_of_the_average():
+    import pandas as pd
+
+    from model.features import ROLE_POINTS, feels_frame, heat_index_c, weighted_load_temp
+
+    wx = _wx(30.0, 15.0)
+    hot = ROLE_POINTS["load"][0]
+    wx[("temp_c", hot)] = 40.0
+    wx[("dewpoint_c", hot)] = 27.0
+    per_city = feels_frame(wx)["hi_w"]
+    of_average = heat_index_c(
+        weighted_load_temp(wx, "temp_c"), weighted_load_temp(wx, "dewpoint_c")
+    )
+    assert isinstance(per_city, pd.Series) and not per_city.equals(of_average)

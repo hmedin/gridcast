@@ -53,11 +53,16 @@ BALANCE_TARGETS: set[str] = {"solar"}
 LOAD_HYBRID = True
 BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 # v7: load averages plain LightGBM, per-hour curves and the hybrid (2026-12-13);
+# v7: load = plain LightGBM, per-hour curves and ridge hybrid in equal thirds;
 # v6: NBM grid drivers for solar (2026-12-13); v5: load blend with a ridge+trend
 # hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v7"
+VERSION = "lgbm-v8"
+# v8 (2026-12-13): load blend members re-weighted per Central hour by inverse squared
+# error over the last 28 days ending D-2 (model.aggregate); equal thirds until enough
+# member history exists. Members are stored as forecast rows m_plain/m_curves/m_hybrid.
+AGGREGATE = True
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:
@@ -135,8 +140,19 @@ LOAD_FEAT_COLS = {
     "holidays": ["xmas_period", "near_holiday", "spring_break"],
     "cold": ["ws_load", "chill"],
     "sun": ["ghi_load", "cc_load"],
-    "thermal": ["enth_w", "enth_cool", "t_ewm3", "t_ewm12", "t_ewm24"],
+    "thermal": ["enth_w", "enth_cool", "tsm3", "tsm12", "tsm24"],
     "wind10": ["ws10_load", "u10_load", "v10_load", "chill10"],
+    "feels": [
+        "hi_w",
+        "wb_w",
+        "rh_w",
+        "q_w",
+        "thi_w",
+        "hi_cdh",
+        "thi_cdh",
+        "hi_excess",
+        "hi_prev2d",
+    ],
 }
 
 
@@ -198,8 +214,37 @@ def hour_bias(pred: np.ndarray, late: pd.DataFrame) -> tuple[str, np.ndarray]:
     return "hour", np.array([np.nanmean(miss[g == k]) if (g == k).any() else 0.0 for k in range(6)])
 
 
+# Leave likely 4CP peak-avoidance hours out of load training (experiment): large users
+# cut load on the hottest weekday afternoons, and how much changes year to year (about
+# 1.5 GW in summer 2025, 0.5 GW in 2026), so those hours can teach a stale peak shape.
+FOURCP_DROP = False
+FOURCP_TOP_DAYS = 5
+
+
+def fourcp_mask(rows: pd.DataFrame) -> np.ndarray:
+    """Jun-Sep weekday (non-holiday) hours 14-19 CT on each month's FOURCP_TOP_DAYS
+    highest daily peaks. Uses training labels only (all known by D-2)."""
+    day = pd.to_datetime(rows["day"])
+    hol = rows["holiday"].to_numpy(bool) if "holiday" in rows else np.zeros(len(rows), bool)
+    workday = (rows["dow"].to_numpy(int) < 5) & ~hol
+    peak = rows.groupby(rows["day"])["yn"].transform("max")
+    month = day.dt.to_period("M")
+    daily = pd.DataFrame(
+        {"day": rows["day"].to_numpy(), "m": month.to_numpy(), "p": peak.to_numpy()}
+    )[workday].drop_duplicates("day")
+    top = set(daily.sort_values("p", ascending=False).groupby("m").head(FOURCP_TOP_DAYS)["day"])
+    return (
+        day.dt.month.isin([6, 7, 8, 9]).to_numpy()
+        & workday
+        & rows["hour"].between(14, 19).to_numpy()
+        & rows["day"].isin(top).to_numpy()
+    )
+
+
 def fit(train: pd.DataFrame, target: str):
     rows = train[train["yn"].notna()]
+    if target == "load" and FOURCP_DROP:
+        rows = rows[~fourcp_mask(rows)]
     cols = feature_columns(target, list(rows.columns))
     model = _fit_model(rows, target, cols)
     if target == "load" and LOAD_HYBRID and rows["cap"].isna().all():

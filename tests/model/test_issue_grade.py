@@ -190,3 +190,69 @@ def test_a_try_past_the_deadline_is_recorded_as_a_problem(monkeypatch):
     monkeypatch.setattr(issue_mod, "issue", late)
     issue_mod.run_job(None)
     assert seen["problems"] and "TooLate" in seen["problems"][0]
+
+
+def _members_past(day0: date, days: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Past member rows (curves right, plain 1 GW high, hybrid 2 GW low) and a matching
+    feature frame with the actual load."""
+    import numpy as np
+
+    past, frames = [], []
+    for k in range(days):
+        d = day0 + timedelta(days=k)
+        idx = operating_day_hours(d)
+        y = np.full(len(idx), 50_000.0)
+        hour = idx.tz_convert("America/Chicago").hour
+        frames.append(pd.DataFrame({"day": d, "hour": hour, "y": y}, index=idx))
+        for m, off in (("m_curves", 0.0), ("m_plain", 1_000.0), ("m_hybrid", -2_000.0)):
+            past += [
+                {"operating_day": d, "interval_start": t, "model": m, "forecast_mw": v + off}
+                for t, v in zip(idx, y, strict=True)
+            ]
+    return pd.DataFrame(past), pd.concat(frames)
+
+
+def test_member_history_and_live_weights_favour_the_accurate_member():
+    from model import aggregate
+    from model.issue import member_history
+
+    past, df = _members_past(date(2026, 11, 1), 40)
+    hist = member_history(df, past)
+    assert set(aggregate.MEMBERS) <= set(hist.columns) and hist["actual"].notna().all()
+    w = aggregate.live_weights(hist, date(2026, 12, 12))
+    for h in range(24):
+        assert abs(sum(w[h].values()) - 1.0) < 1e-9
+        assert w[h]["m_curves"] > w[h]["m_plain"] > w[h]["m_hybrid"]
+
+
+def test_live_weights_use_only_days_through_d_minus_2():
+    from model import aggregate
+    from model.issue import member_history
+
+    past, df = _members_past(date(2026, 11, 1), 40)
+    day = date(2026, 12, 5)
+    poisoned = df.copy()
+    poisoned.loc[poisoned["day"] >= day - timedelta(days=1), "y"] = 1e9
+    a = aggregate.live_weights(member_history(df, past), day)
+    b = aggregate.live_weights(member_history(poisoned, past), day)
+    assert a == b
+
+
+def test_live_weights_are_equal_without_history_and_combine_matches():
+    import numpy as np
+
+    from model import aggregate
+
+    assert aggregate.live_weights(pd.DataFrame(), date(2026, 12, 15)) == {}
+    m = {
+        "m_curves": np.array([3.0, 3.0]),
+        "m_hybrid": np.array([0.0, 0.0]),
+        "m_plain": np.array([6.0, 6.0]),
+    }
+    assert np.allclose(aggregate.combine(m, np.array([0, 1]), {}), [3.0, 3.0])
+    w = {0: {"m_curves": 1.0, "m_hybrid": 0.0, "m_plain": 0.0}}
+    assert np.allclose(aggregate.combine(m, np.array([0, 1]), w), [3.0, 3.0])
+    w = {0: {"m_curves": 0.0, "m_hybrid": 0.5, "m_plain": 0.5}}
+    assert np.allclose(aggregate.combine(m, np.array([0, 1]), w), [3.0, 3.0])
+    w = {1: {"m_curves": 0.0, "m_hybrid": 0.0, "m_plain": 1.0}}
+    assert np.allclose(aggregate.combine(m, np.array([0, 1]), w), [3.0, 6.0])

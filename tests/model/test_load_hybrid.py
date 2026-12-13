@@ -159,12 +159,81 @@ def test_per_hour_curves_replace_the_plain_half_and_extrapolate():
         load_hybrid.CURVES_THIRD = True
         three = (blend.plain.predict(head[blend.cols]) + plain + hybrid) / 3.0
         assert np.allclose(blend.predict(head), three)
+        # members(): each model's own forecast; their mean is the live forecast
+        m = blend.members(head)
+        assert set(m) == {"plain", "curves", "hybrid"}
+        assert np.allclose(np.mean(list(m.values()), axis=0), blend.predict(head))
     finally:
         load_hybrid.CURVES = saved
         load_hybrid.CURVES_THIRD = True
 
 
-def test_v7_load_is_a_three_way_average():
+def test_v8_load_is_a_reweighted_three_way_blend():
     from model import load_hybrid
 
-    assert train.VERSION == "lgbm-v7" and load_hybrid.CURVES and load_hybrid.CURVES_THIRD
+    assert train.VERSION == "lgbm-v8" and train.AGGREGATE
+    assert load_hybrid.CURVES and load_hybrid.CURVES_THIRD
+
+
+def test_enthalpy_terms_switch_adds_three_columns():
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    t = np.array([20.0, 30.0, 36.0, 25.0])
+    td = np.array([10.0, 20.0, 24.0, 15.0])
+    day = np.array([1, 1, 2, 2])
+    e = load_hybrid.enthalpy_terms(t, td, day)
+    assert e.shape == (4, 3)
+    assert e[0, 0] == 0.0 and e[2, 0] > e[1, 0] > 0  # comfortable -> 0; hotter + muggier -> more
+    assert e[0, 2] == e[1, 2]  # same day, same daily mean
+    assert isinstance(pd.Series(e[:, 1]), pd.Series)
+
+
+def test_feels_terms_are_heat_index_hinges():
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    f = load_hybrid.feels_terms(pd.DataFrame({"hi_w": [20.0, 31.0, 40.0]}))
+    assert f.shape == (3, 3)
+    assert np.allclose(f[0], 0) and np.allclose(f[1], [7.0, 1.0, 0.0]) and f[2, 2] == 4.0
+    assert np.isnan(load_hybrid.feels_terms(pd.DataFrame({"x": [1.0]}))).all()
+
+
+def test_cloud_terms_sunny_heat_and_stored_heat():
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    df = pd.DataFrame(
+        {
+            "hour": [14, 15, 20, 14, 15, 20],
+            "day": [1, 1, 1, 2, 2, 2],
+            "cc_load": [0, 0, 0, 100, 100, 0],
+        }
+    )
+    t = np.array([35.0, 35.0, 30.0, 35.0, 35.0, 30.0])
+    c = load_hybrid.cloud_terms(df, t)
+    assert c.shape == (6, 3)
+    assert np.isclose(c[0, 1], 35 - 18.3) and c[3, 1] == 0.0  # clear vs overcast afternoon
+    assert np.isclose(c[2, 2], 35 - 18.3) and c[5, 2] == 0.0  # evening carries the afternoon
+
+
+def test_recency_terms_lag_within_the_day():
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    df = pd.DataFrame({"day": ["a"] * 4 + ["b"] * 4, "rec_tprev24": 25.0, "rec_tmaxprev24": 30.0})
+    t = np.array([20.0, 22.0, 24.0, 26.0, 30.0, 31.0, 32.0, 33.0])
+    x = load_hybrid.recency_terms(df, t)
+    assert x.shape == (8, 12)
+    # lag-1 cooling part: hour 2 of day a sees hour 1 (20 C -> 1.7); day b's first hour
+    # reuses its own temperature, never day a's last hour
+    assert np.isclose(x[1, 0], 20.0 - 18.3) and np.isclose(x[4, 0], 30.0 - 18.3)
+    assert np.isclose(x[0, 10], 30.0 - 18.3)  # previous-24h max, cooling part

@@ -121,3 +121,35 @@ def test_peak_weight_favours_high_load_rows():
         assert train.recency_weights(rows.assign(yn=1.0), "solar") is None
     finally:
         train.PEAK_WEIGHT = saved
+
+
+def test_fourcp_mask_picks_top_summer_weekday_afternoons():
+    from datetime import date, timedelta
+
+    import numpy as np
+    import pandas as pd
+
+    rows = []
+    for k in range(30):  # June 2026
+        d = date(2026, 6, 1) + timedelta(days=k)
+        for h in range(24):
+            rows.append(
+                {
+                    "day": d,
+                    "hour": h,
+                    "dow": d.weekday(),
+                    "holiday": False,
+                    "yn": 60_000 + 100 * k + (5_000 if 14 <= h <= 19 else 0),
+                }
+            )
+    df = pd.DataFrame(rows)
+    m = train.fourcp_mask(df)
+    hit = df[m]
+    # the 5 highest-peak days are the last weekdays; only their 14-19 CT hours
+    assert set(hit["hour"]) == set(range(14, 20)) and (hit["dow"] < 5).all()
+    assert hit["day"].nunique() == train.FOURCP_TOP_DAYS
+    assert hit["day"].min() >= date(2026, 6, 20)
+    # outside Jun-Sep nothing is dropped
+    df["day"] = df["day"].map(lambda d: d.replace(month=3))
+    assert not train.fourcp_mask(df).any()
+    assert np.isfinite(df["yn"]).all()

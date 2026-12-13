@@ -59,6 +59,66 @@ HYBRID_WEIGHT = 0.5
 CURVES = True  # v7
 CURVES_THIRD = True  # v7: plain, curves and hybrid averaged equally
 LAG_COLS = ["y_lag48", "y_lag168", "cdh_lag168", "hdh_lag168"]
+# Experiment (backtest --ridge-enthalpy): moist-air enthalpy terms in the two linear
+# models, which (unlike the trees) can't combine temperature and dewpoint themselves.
+ENTHALPY = False
+# Experiment (backtest --ridge-feels): heat-index curves (per-city heat index, weighted;
+# needs LOAD_FEATS "feels") next to the temperature curves in both linear models.
+FEELS = False
+# Experiment (backtest --ridge-cloud): sun x heat in both linear models, which can't
+# build interactions themselves. Hot clear afternoons heat buildings (and run hotter
+# than forecast); v7 under-forecasts sunny hot evenings by ~1.3 GW, cloudy ones barely.
+CLOUD = False
+# Recency (Wang, Liu & Hong 2016): the last 1-3 hours' and the last 6 hours' mean
+# temperature, and the previous 24 hours' mean and max (rec_* columns)
+RECENCY = False
+
+
+def recency_terms(df: pd.DataFrame, t: np.ndarray) -> np.ndarray:
+    """Cooling and heating parts of lagged temperatures. Lags stay inside the day (the
+    first hours reuse their own temperature), so training and live rows match."""
+    s = pd.Series(t, index=range(len(t)))
+    day = df["day"].to_numpy()
+    g = s.groupby(day)
+    lags = [g.shift(k).fillna(s).to_numpy() for k in (1, 2, 3)]
+    mean6 = g.transform(lambda x: x.rolling(6, min_periods=1).mean()).to_numpy()
+    n = len(df)
+    prev = [
+        df[c].to_numpy(float) if c in df else np.full(n, np.nan)
+        for c in ("rec_tprev24", "rec_tmaxprev24")
+    ]
+    cols = []
+    for v in [*lags, mean6, *prev]:
+        cols += [np.maximum(v - 18.3, 0.0), np.maximum(18.3 - v, 0.0)]
+    return np.column_stack(cols)
+
+
+def cloud_terms(df: pd.DataFrame, t: np.ndarray) -> np.ndarray:
+    """Clear fraction, cooling degree-hours x clear fraction (sunny heat), and the
+    afternoon (12-17 CT) mean of that for the whole day (heat stored into the evening)."""
+    n = len(df)
+    cc = df["cc_load"].to_numpy(float) if "cc_load" in df else np.full(n, np.nan)
+    clear = 1.0 - np.clip(cc, 0.0, 100.0) / 100.0
+    sunny_heat = np.maximum(t - 18.3, 0.0) * clear
+    ct_hour = df["hour"].to_numpy(int)  # calendar_features: Central time
+    aft = pd.Series(np.where((ct_hour >= 12) & (ct_hour <= 17), sunny_heat, np.nan))
+    stored = aft.groupby(df["day"].to_numpy()).transform("mean").to_numpy()
+    return np.column_stack([clear, sunny_heat, stored])
+
+
+def feels_terms(df: pd.DataFrame) -> np.ndarray:
+    hi = df["hi_w"].to_numpy(float) if "hi_w" in df else np.full(len(df), np.nan)
+    return np.column_stack([np.maximum(hi - k, 0.0) for k in (24.0, 30.0, 36.0)])
+
+
+def enthalpy_terms(t: np.ndarray, td: np.ndarray, day: np.ndarray) -> np.ndarray:
+    """Enthalpy above two comfort bases (kJ/kg), and the day's mean of the first."""
+    from model.features import enthalpy
+
+    h = enthalpy(pd.Series(t), pd.Series(td)).to_numpy()
+    cool = np.maximum(h - 45.0, 0.0)
+    day_cool = pd.Series(cool).groupby(day).transform("mean").to_numpy()
+    return np.column_stack([cool, np.maximum(h - 60.0, 0.0), day_cool])
 
 
 def curve_design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
@@ -75,9 +135,16 @@ def curve_design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
         [df[c].to_numpy(float) if c in df else np.full(n, np.nan) for c in LAG_COLS]
     )
     humid = np.maximum(t - 20.0, 0.0) * td
-    return np.column_stack(
-        [np.ones(n), hinges(t), hinges(day_mean), humid, td, dt, season, trend, lags]
-    )
+    cols = [np.ones(n), hinges(t), hinges(day_mean), humid, td, dt, season, trend, lags]
+    if ENTHALPY:
+        cols.append(enthalpy_terms(t, td, df["day"].to_numpy()))
+    if FEELS:
+        cols.append(feels_terms(df))
+    if CLOUD:
+        cols.append(cloud_terms(df, t))
+    if RECENCY:
+        cols.append(recency_terms(df, t))
+    return np.column_stack(cols)
 
 
 @dataclass
@@ -129,6 +196,14 @@ def design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
     cols = [np.ones(n), h, hd, tg, hinges(day_mean), humid, td, season, trend]
     if TREND_BY_HOUR:
         cols.append(trend * groups)
+    if ENTHALPY:
+        cols.append(enthalpy_terms(t, td, df["day"].to_numpy()))
+    if FEELS:
+        cols.append(feels_terms(df))
+    if CLOUD:
+        cols.append(cloud_terms(df, t))
+    if RECENCY:
+        cols.append(recency_terms(df, t))
     return np.column_stack(cols)
 
 
@@ -179,6 +254,15 @@ class LoadBlend:
         if self.curves is not None and CURVES_THIRD:
             return (self.plain.predict(df[self.cols]) + plain + hybrid) / 3.0
         return (1 - HYBRID_WEIGHT) * plain + HYBRID_WEIGHT * hybrid
+
+    def members(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
+        """Each model's own forecast (MW), before averaging: plain LightGBM, the
+        per-hour curves (when on) and the ridge + residual hybrid."""
+        plain, hybrid = self.parts(df)
+        out = {"plain": np.asarray(self.plain.predict(df[self.cols]), float), "hybrid": hybrid}
+        if self.curves is not None:
+            out["curves"] = plain
+        return out
 
     def shift(self, df: pd.DataFrame) -> np.ndarray:
         """How far the blend moves the plain model's forecast; the 80% range

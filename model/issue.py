@@ -130,8 +130,28 @@ def input_gaps(test: pd.DataFrame, target: str) -> list[str]:
     return [c for c in cols if c not in test or test[c].isna().all()]
 
 
+def member_history(df: pd.DataFrame, past: pd.DataFrame) -> pd.DataFrame:
+    """Past member forecasts (``past``: operating_day, interval_start, model, forecast_mw)
+    joined to actual load in ``df`` (rows of the feature frame, with ``y`` and ``hour``):
+    one row per hour with day, hour, actual and an m_* column per member."""
+    if past is None or past.empty:
+        return pd.DataFrame()
+    wide = past.pivot_table(
+        index="interval_start", columns="model", values="forecast_mw", aggfunc="last"
+    )
+    wide.index = pd.to_datetime(wide.index, utc=True)
+    known = df[["day", "hour", "y"]].rename(columns={"y": "actual"})
+    out = wide.join(known, how="inner")
+    return out[out["actual"].notna()]
+
+
 def forecast_rows(
-    h, target: str, day: date, issued_at: datetime, notes: list[str] | None = None
+    h,
+    target: str,
+    day: date,
+    issued_at: datetime,
+    notes: list[str] | None = None,
+    past_members: pd.DataFrame | None = None,
 ) -> list[dict]:
     """Rows for ``day``: gridcast (with 80% range) and baseline. Empty if no weather.
     Problems with the inputs are appended to ``notes``."""
@@ -158,6 +178,20 @@ def forecast_rows(
         else:
             notes.append("wind: regional models incomplete, used the statewide model")
     lo, hi = train.predict_range(rng, test, target, model)
+    members = {}
+    blend = model[0] if isinstance(model, tuple) else None
+    if target == "load" and train.AGGREGATE and hasattr(blend, "members"):
+        from model import aggregate
+
+        members = {f"m_{k}": v for k, v in blend.members(test).items()}
+        hist = member_history(df, past_members)
+        weights = aggregate.live_weights(hist, day) if len(hist) else {}
+        if not weights:
+            notes.append("load: no member history, members averaged equally")
+        new = aggregate.combine(members, test["hour"].to_numpy(int), weights)
+        new = pd.Series(new, index=test.index)
+        shift = new - pred
+        pred, lo, hi = new, lo + shift, hi + shift
     base = train.to_mw(baselines.predict(test, target, b), test, target)
     wx = weather_runs(test)
     rows = []
@@ -181,6 +215,17 @@ def forecast_rows(
                 "model_version": train.VERSION,
             }
         )
+        for m, v in members.items():
+            rows.append(
+                {
+                    **common,
+                    "model": m,
+                    "forecast_mw": float(v[test.index.get_loc(ts)]),
+                    "p10_mw": None,
+                    "p90_mw": None,
+                    "model_version": train.VERSION,
+                }
+            )
         if pd.notna(base[ts]):
             rows.append(
                 {
@@ -193,6 +238,30 @@ def forecast_rows(
                 }
             )
     return with_fingerprints(rows)
+
+
+def past_members(engine: Engine, day: date, days: int = 40) -> pd.DataFrame:
+    """Load-blend member forecasts for the days before ``day``: live rows from
+    ``forecast`` where they exist, else the walk-forward warm-up in member_backfill."""
+    since = day - timedelta(days=days)
+    q_live = text(
+        "SELECT operating_day, interval_start, model, forecast_mw FROM forecast "
+        "WHERE target = 'load' AND model LIKE 'm\\_%' AND operating_day >= :s "
+        "AND operating_day < :d"
+    )
+    q_warm = text(
+        "SELECT operating_day, interval_start, member AS model, forecast_mw "
+        "FROM member_backfill WHERE target = 'load' AND operating_day >= :s "
+        "AND operating_day < :d"
+    )
+    with engine.connect() as conn:
+        live = pd.read_sql(q_live, conn, params={"s": since, "d": day})
+        try:
+            warm = pd.read_sql(q_warm, conn, params={"s": since, "d": day})
+        except Exception:  # table not migrated yet
+            warm = pd.DataFrame(columns=live.columns)
+    warm = warm[~warm["operating_day"].isin(set(live["operating_day"]))]
+    return pd.concat([live, warm], ignore_index=True)
 
 
 def issue(
@@ -213,8 +282,9 @@ def issue(
         check_can_issue(day, now, already)
     h = load_history(engine, day - train.TRAIN_WINDOW - timedelta(days=8), day + timedelta(days=1))
     rows, missing, notes = [], [], []
+    past = past_members(engine, day)
     for target in TARGETS:
-        r = forecast_rows(h, target, day, now, notes)
+        r = forecast_rows(h, target, day, now, notes, past if target == "load" else None)
         (rows.extend(r) if r else missing.append(target))
     hours = len(operating_day_hours(day))
     log.info("issue %s: %d rows (%d hours), missing: %s", day, len(rows), hours, missing or "none")
