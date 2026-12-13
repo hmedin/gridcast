@@ -15,8 +15,12 @@ the model version and the weather run. The permanent baseline is stored alongsid
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import logging
+import subprocess
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 from sqlalchemy import Engine, insert, select, text
@@ -38,6 +42,72 @@ class Refused(Exception):
 
 def tomorrow(now: datetime) -> date:
     return now.astimezone(CT).date() + timedelta(days=1)
+
+
+def _code_sha() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        return out.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+CODE_SHA = _code_sha()
+
+
+def weather_runs(test: pd.DataFrame) -> str:
+    """Every weather run behind the forecast, e.g. 'hrrr 2026-12-12T06Z; nbm 2026-12-12T12Z'."""
+    parts = [f"hrrr {pd.Timestamp(test['weather_run'].iloc[0]):%Y-%m-%dT%HZ}"]
+    for col in sorted(c for c in test.columns if c.startswith("run_")):
+        run = test[col].dropna()
+        if not run.empty:
+            parts.append(f"{col.removeprefix('run_')} {pd.Timestamp(run.iloc[0]):%Y-%m-%dT%HZ}")
+    return "; ".join(parts)
+
+
+def fingerprint(rows: list[dict]) -> str:
+    """SHA-256 of one model's forecast for one day and target, with its provenance:
+    anyone holding the stored rows can recompute it and see nothing changed."""
+    r0 = rows[0]
+    payload = {
+        k: str(r0.get(k))
+        for k in (
+            "operating_day",
+            "target",
+            "model",
+            "model_version",
+            "weather_run",
+            "code_sha",
+            "train_end",
+        )
+    }
+    payload["hours"] = [
+        [
+            pd.Timestamp(r["interval_start"]).isoformat(),
+            *(
+                None if r[k] is None else round(float(r[k]), 3)
+                for k in ("forecast_mw", "p10_mw", "p90_mw")
+            ),
+        ]
+        for r in sorted(rows, key=lambda r: r["interval_start"])
+    ]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def with_fingerprints(rows: list[dict]) -> list[dict]:
+    for model in {r["model"] for r in rows}:
+        mine = [r for r in rows if r["model"] == model]
+        digest = fingerprint(mine)
+        for r in mine:
+            r["payload_sha256"] = digest
+    return rows
 
 
 def check_can_issue(day: date, now: datetime, already: bool) -> None:
@@ -62,8 +132,7 @@ def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
     pred = train.predict(model, test, target)
     lo, hi = train.predict_range(rng, test, target)
     base = train.to_mw(baselines.predict(test, target, b), test, target)
-    run = test["weather_run"].iloc[0]
-    wx = f"hrrr {pd.Timestamp(run):%Y-%m-%dT%HZ}"
+    wx = weather_runs(test)
     rows = []
     for ts in test.index:
         common = {
@@ -72,6 +141,8 @@ def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
             "interval_start": ts.to_pydatetime(),
             "issued_at": issued_at,
             "weather_run": wx,
+            "code_sha": CODE_SHA,
+            "train_end": tr["day"].max(),
         }
         rows.append(
             {
@@ -94,7 +165,7 @@ def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
                     "model_version": "baseline-v1",
                 }
             )
-    return rows
+    return with_fingerprints(rows)
 
 
 def issue(

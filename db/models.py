@@ -258,7 +258,12 @@ class Forecast(Base):
     p90_mw: Mapped[float | None] = mapped_column(Float)
     issued_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     model_version: Mapped[str] = mapped_column(Text)
-    weather_run: Mapped[str | None] = mapped_column(Text)  # e.g. "hrrr 2026-12-12T06Z"
+    weather_run: Mapped[str | None] = mapped_column(Text)  # e.g. "hrrr 2026-12-12T06Z; nbm ..."
+    # provenance (from 2026-12-14): code commit, last training day, SHA-256 of the
+    # day's forecast for this target and model (model.issue.fingerprint)
+    code_sha: Mapped[str | None] = mapped_column(Text)
+    train_end: Mapped[date | None] = mapped_column(Date)
+    payload_sha256: Mapped[str | None] = mapped_column(Text)
 
 
 class Grade(Base):

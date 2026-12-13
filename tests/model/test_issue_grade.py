@@ -72,3 +72,35 @@ def test_capacity_for_nmae_reads_hsl_not_potential():
     assert renewable_value_sql("hsl") == "hsl_mw AS mw"
     assert "GREATEST" in renewable_value_sql("potential")
     assert renewable_value_sql("output") == "actual_mw AS mw"
+
+
+def test_fingerprint_is_stable_and_changes_with_the_numbers():
+    from model.issue import fingerprint, weather_runs, with_fingerprints
+
+    t = pd.Timestamp("2026-12-14 06:00", tz="UTC")
+    base = {
+        "operating_day": date(2026, 12, 14),
+        "target": "load",
+        "model": "gridcast",
+        "model_version": "lgbm-v2",
+        "weather_run": "hrrr x",
+        "code_sha": "abc",
+        "train_end": date(2026, 12, 12),
+        "interval_start": t,
+        "forecast_mw": 50000.0,
+        "p10_mw": 48000.0,
+        "p90_mw": 52000.0,
+    }
+    rows = [base, {**base, "interval_start": t + pd.Timedelta(hours=1)}]
+    assert fingerprint(rows) == fingerprint(list(reversed(rows)))
+    assert fingerprint(rows) != fingerprint([{**base, "forecast_mw": 50001.0}, rows[1]])
+    out = with_fingerprints([dict(r) for r in rows])
+    assert len({r["payload_sha256"] for r in out}) == 1 and len(out[0]["payload_sha256"]) == 64
+
+    test = pd.DataFrame(
+        {
+            "weather_run": [pd.Timestamp("2026-12-13 06:00", tz="UTC")],
+            "run_nbm": [pd.Timestamp("2026-12-13 12:00", tz="UTC")],
+        }
+    )
+    assert weather_runs(test) == "hrrr 2026-12-13T06Z; nbm 2026-12-13T12Z"

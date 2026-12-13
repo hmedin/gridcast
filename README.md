@@ -48,7 +48,10 @@ EIA-860M plants ─────┘    (APScheduler)        └──► hourly  
 
 ## Where it stands
 
-Full-year walk-forward backtest (Jan 1 – Dec 11, 2026). Details and every experiment are
+Walk-forward backtest over 2026 to date (Jan 1 – Dec 11, 345 days, about 8,280 hours per
+target). Each day is forecast as if it were 10:00 CT the day before: the model trains on the
+365 days ending two days before the target day (the latest day whose actuals are complete
+at issue time), and uses only weather runs and ERCOT postings published before 10:00. Details and every experiment are
 in [docs/BACKTEST.md](docs/BACKTEST.md).
 
 | Target | gridcast | ERCOT day-ahead | Baseline |
@@ -56,6 +59,16 @@ in [docs/BACKTEST.md](docs/BACKTEST.md).
 | Load (MAPE) | 2.38% | **1.78%** | 4.35% |
 | Solar (MAE) | 1,187 MW | **1,032 MW** | 1,906 MW |
 | Wind (MAE) | 2,058 MW | **1,776 MW** | 4,676 MW |
+
+How the scoring works: each day gets one error per forecaster, its mean absolute error in MW
+(for every target, load included), on the hours where gridcast, ERCOT and the actual all exist. A 30-day window
+is won when gridcast's average daily error over those 30 calendar days is at or below
+ERCOT's. ERCOT's forecast is its newest posting before our lock: the Seven-Day Load Forecast
+(NP3-565-CD, the in-use model's system total), STPPF solar (NP4-737-CD) and STWPF wind
+(NP4-732-CD). The 80% range is calibrated on the 30 most recent days the model didn't train
+on; in the backtest the actual falls inside it 77–80% of the time.
+`uv run python -m model.compare --target wind --tag <tag>` adds bias, RMSE, best and worst
+30-day stretches, and a bootstrap interval on the difference between two runs.
 
 ERCOT is still ahead on all three; gridcast beats the baseline by a wide margin and wins
 some 30-day stretches on solar and wind. Live forecasting started on 2026-12-13

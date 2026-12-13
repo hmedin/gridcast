@@ -236,6 +236,7 @@ def nbm_features(nbm: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.Da
     if cutoff - run > pd.Timedelta(hours=30):  # stale: not this day's run
         return out
     g = nbm[nbm["run_time"] == run]
+    out["run_nbm"] = run  # provenance only; "run_" columns are never model inputs
     span = pd.date_range(
         hours[0] - pd.Timedelta(hours=3), hours[-1] + pd.Timedelta(hours=3), freq="h"
     )
@@ -277,6 +278,9 @@ GRID_KEEP = (
 )
 
 
+RUN_NAMES = {"g_": "nbmgrid", "e_": "ecmwf"}
+
+
 def grid_features(
     wx_all: pd.DataFrame, day: date, hours: pd.DatetimeIndex, weights: dict, prefix: str = "g_"
 ) -> pd.DataFrame:
@@ -287,7 +291,9 @@ def grid_features(
         return pd.DataFrame(index=hours, columns=[f"{prefix}{c}" for c in GRID_KEEP], dtype=float)
     base = {k: v for k, v in weights.items() if k in ("wind", "solar")}
     g = weather_features(picked[1], base)
-    return g.reindex(columns=list(GRID_KEEP)).add_prefix(prefix).set_index(hours)
+    g = g.reindex(columns=list(GRID_KEEP)).add_prefix(prefix).set_index(hours)
+    g[f"run_{RUN_NAMES.get(prefix, prefix.rstrip('_'))}"] = picked[0]  # provenance only
+    return g
 
 
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
