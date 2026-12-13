@@ -104,6 +104,21 @@ def main() -> None:
     p.add_argument(
         "--no-plants", action="store_true", help="leave out the fleet-weighted features (A/B)"
     )
+    p.add_argument("--tag", default="", help="suffix for the results CSV, to keep A/B runs apart")
+    p.add_argument(
+        "--morning", action="store_true", help="add the D-1 morning actuals (A/B; off by default)"
+    )
+    p.add_argument(
+        "--no-load-level", action="store_true", help="learn load in MW, not relative to its level"
+    )
+    p.add_argument("--half-life", type=float, help="recency weighting half-life in days")
+    p.add_argument("--no-half-life", action="store_true", help="no recency weighting (A/B)")
+    p.add_argument("--load-delta", action="store_true", help="learn load as change from D-7")
+    p.add_argument("--linear-tree", action="store_true", help="linear models in tree leaves")
+    p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
+    p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
+    p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
+    p.add_argument("--min-leaf", type=int, help="override min_data_in_leaf (tuning)")
     a = p.parse_args()
 
     from db.session import get_engine
@@ -114,13 +129,35 @@ def main() -> None:
     h = load_history(get_engine(), a.start - train.TRAIN_WINDOW, end)
     if a.no_plants:
         h.plants = h.plants.iloc[0:0]
+    if a.morning:
+        features.USE_MORNING = True
+    if a.no_load_level:
+        features.LOAD_LEVEL = False
+    for key, val in (
+        ("num_leaves", a.leaves),
+        ("learning_rate", a.lr),
+        ("min_data_in_leaf", a.min_leaf),
+    ):
+        if val is not None:
+            train.PARAMS[key] = val
+    if a.rounds is not None:
+        train.ROUNDS = a.rounds
+    if a.half_life is not None:
+        train.HALF_LIFE_DAYS = {**train.HALF_LIFE_DAYS, a.target: a.half_life}
+    if a.no_half_life:
+        train.HALF_LIFE_DAYS = {}
+    if a.load_delta:
+        train.LOAD_TARGET = "delta"
+    if a.linear_tree:
+        train.PARAMS["linear_tree"] = True
+        train.PARAMS["objective"] = "huber"  # L1 is not allowed with linear trees
     res = run(h, a.target, test_days, a.retrain_days)
     if res.empty:
         print("no testable days (need weather, actuals and 60 training days)")
         return
     s = summary(res, a.target)
     DATA_DIR.mkdir(exist_ok=True)
-    res.to_csv(DATA_DIR / f"backtest_{a.target}.csv")
+    res.to_csv(DATA_DIR / f"backtest_{a.target}{'_' + a.tag if a.tag else ''}.csv")
     print(f"\n{a.target}: {s.attrs['days']} days, {s.attrs['hours']} hours scored")
     print(s.round(2).to_string())
     print(f"days gridcast <= ERCOT: {s.attrs['days_beating_ercot']}/{s.attrs['days']}")

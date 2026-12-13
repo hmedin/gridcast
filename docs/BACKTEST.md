@@ -1,0 +1,88 @@
+# Backtest results
+
+Walk-forward backtest over **Jan 1 – Dec 11, 2026 (345 operating days)**. Each test day
+is forecast as if it were 10:00 CT on D-1: the model is retrained weekly on the 365
+days whose actuals were complete at issue time (training ends at D-2), and every
+weather input is the HRRR run a live forecast would have used. ERCOT's number is its
+day-ahead forecast, meaning the newest posting before 10:00 on D-1. All three
+forecasters are scored on the same hours.
+
+Run it with `uv run python -m model.backtest --target <load|solar|wind> --start 2026-01-01 --end 2026-12-12`.
+Add `--tag` to keep runs apart, and the switches below to repeat an experiment.
+
+## Where we stand (current settings)
+
+| Target | Metric | gridcast | ERCOT day-ahead | Baseline | Days ≤ ERCOT | 30-day windows won |
+|---|---|---|---|---|---|---|
+| Load | MAPE | 2.57% | **1.78%** | 4.35% | 76 / 345 | 3 / 316 |
+| Solar | MAE | 1,187 MW (3.58% of capacity) | **1,032 MW** (3.12%) | 1,906 MW | 129 / 345 | 71 / 316 |
+| Wind | MAE | 2,058 MW (6.78%) | **1,776 MW** (5.85%) | 4,676 MW | 111 / 345 | 70 / 316 |
+
+- **ERCOT is ahead on all three targets** over the full year. **We beat the baseline on all three by a wide margin**, so the model is learning real structure.
+- **Solar and wind win some stretches.** For example, solar beats ERCOT in March and December, and wind in March and April: about 22% of rolling 30-day windows for each. Load almost never wins.
+- **Against potential output** (the larger of output and HSL, so curtailment doesn't count as a miss), ERCOT's lead grows: solar 760 vs our 1,377 MW, wind 1,541 vs our 2,556 MW. Part of our apparent closeness on delivered output is ERCOT being "wrong" only because plants were curtailed.
+- **80% ranges are well calibrated:** the actual fell inside the range in 77% (load), 80% (solar) and 79% (wind) of hours.
+
+## Experiments
+
+Each change was kept only if it lowered the full-year error. Lower is better.
+
+| # | Change | Target | Before | After | Kept? |
+|---|---|---|---|---|---|
+| 1 | Weather weighted by where wind and solar farms are (EIA-860M) | Solar | 1,247 MW | 1,187 MW | ✅ |
+| 1 | same | Wind | 2,323 MW | 2,116 MW | ✅ |
+| 2 | D-1 morning actuals (to 08:00 CT) as features | Solar | 1,187 | 1,194 | ❌ off (`--morning`) |
+| 2 | same | Wind | 2,116 | 2,148 | ❌ |
+| 3 | Learn load relative to its 28-day level | Load | 2.57% | 3.18% | ❌ off |
+| 4 | Recency weighting, 120-day half-life | Wind | 2,116 | 2,058 | ✅ |
+| 4 | same | Solar | 1,187 | 1,218 | ❌ |
+| 4 | same, 120 / 60-day half-life | Load | 2.57% | 2.56% / 2.59% | ❌ (no real change) |
+| 5 | Learn load as the change from D-7 | Load | 2.57% | 3.14% | ❌ |
+| 6 | Linear models in tree leaves (Huber loss) | Load | 2.57% | 15.1% | ❌ |
+| 7 | Bigger wind trees (63 leaves, 60 per leaf) | Wind | 2,058 | 2,060 | ❌ |
+
+Not tested: averaging several HRRR runs per day. The archive holds one run per day (the
+run a live forecast would use), so this needs a much larger weather download.
+
+## What the errors say
+
+**Load runs low, every month, worst at peaks.** Average bias is −790 MW (ERCOT's: +130 MW).
+Broken down by load level, the bias grows from −55 MW in the lowest fifth of hours to
+**−1,740 MW in the highest fifth**. By hour, it's worst from 3 to 10 PM (−1.1 to −1.65 GW).
+ERCOT shows no such pattern. Three fixes for "the model can't reach new highs" (a level
+ratio, a weekly delta, linear leaves) all made things worse, so growth alone doesn't
+explain it. More likely the inputs are too coarse for peak demand: 40 points, and one
+temperature blend for the whole state.
+
+**Solar loses midday on cloudy days.** Ratios to ERCOT are worst July–November (1.4–1.8×),
+when afternoon convection breaks up the sun. That's hard for a single deterministic run.
+
+**Wind loses most July–November** (1.3–1.7×), and is about even or better in spring, the
+windy season.
+
+## Suggestions, most promising first
+
+1. **Load by weather zone.** ERCOT publishes hourly actual load for each of its 8 weather
+   zones, and we already store it. Train one model per zone on that zone's own
+   temperatures and add them up. ERCOT forecasts this way, and peak errors usually come
+   from one or two zones (Houston, North Central) running hotter than a statewide blend
+   suggests.
+2. **More, population-weighted temperature points for load.** Add points per major metro
+   and weight them by population or zone load. Add humidity-driven heat index and
+   yesterday's heat (buildings store heat), from the same HRRR run.
+3. **A second weather source.** The National Blend of Models (NOAA, public, archived) is
+   bias-corrected and tends to beat a single HRRR run a day ahead, especially for
+   temperature and cloud. Use it as extra features, or average it with HRRR.
+4. **Several HRRR runs (time-lagged ensemble).** Average the 00Z, 06Z and 12Z runs, and use
+   their spread as an uncertainty feature. This needs about 3× the weather download for
+   history.
+5. **Wind by region.** ERCOT also posts wind actuals by region (Panhandle, West, South,
+   Coastal). Separate models per region, using each region's own 80 m winds, should help
+   the summer and fall weakness.
+6. **Tuning last.** The tests above show settings changes move error by about 0.1%.
+   Better inputs matter more.
+
+**Going live (step 7).** The model isn't ahead of ERCOT yet, but it is honest and clearly
+better than the baseline. Starting live forecasts now would begin the public 30-day
+record. Each improvement above can then be shown against that record. That decision is
+yours.

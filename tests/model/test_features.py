@@ -90,7 +90,8 @@ def test_day_frame_does_not_use_the_days_own_actuals_as_features():
     day = date(2026, 7, 15)
     hours = operating_day_hours(day)
     w = hrrr_rows(pd.Timestamp("2026-07-14 12:00", tz="UTC"), hours)
-    load = pd.Series(50_000.0, index=hours)
+    span = pd.date_range(hours[0] - pd.Timedelta(days=35), hours[-1], freq="h")
+    load = pd.Series(50_000.0, index=span)
     h = History(load=load, renew={}, weather=w, ercot=pd.DataFrame())
     f = day_frame(h, "load", day)
     cols = train.feature_columns("load", list(f.columns))
@@ -164,3 +165,73 @@ def test_weighted_mean_ignores_missing_points():
     v = pd.DataFrame({"a": [10.0, np.nan], "b": [20.0, 30.0]})
     w = pd.Series({"a": 0.75, "b": 0.25})
     assert weighted(v, w).tolist() == [12.5, 30.0]
+
+
+def test_morning_features_stop_two_hours_before_issue(monkeypatch):
+    monkeypatch.setattr("model.features.USE_MORNING", True)
+    from model.features import add_morning, morning_window
+
+    day = date(2026, 7, 15)
+    w = morning_window(day)
+    assert len(w) == 8
+    assert w[-1] + pd.Timedelta(hours=1) <= pd.Timestamp(issue_time(day)) - pd.Timedelta(hours=2)
+    hours = operating_day_hours(day)
+    span = pd.date_range(hours[0] - pd.Timedelta(days=2), hours[-1], freq="h")
+    base = pd.Series(100.0, index=span)
+    base.loc[w] = 300.0
+    frame = pd.DataFrame({"cap": 1000.0, "day": day}, index=hours)
+    renew = {"wind": pd.DataFrame({"actual_mw": base, "hsl_mw": base})}
+    out1 = add_morning(
+        frame.copy(),
+        History(load=base, renew=renew, weather=pd.DataFrame(), ercot=pd.DataFrame()),
+        "wind",
+    )
+    later = base.copy()
+    later[later.index > w[-1]] = 9999.0  # anything after the window must not matter
+    renew2 = {"wind": pd.DataFrame({"actual_mw": later, "hsl_mw": later})}
+    out2 = add_morning(
+        frame.copy(),
+        History(load=later, renew=renew2, weather=pd.DataFrame(), ercot=pd.DataFrame()),
+        "wind",
+    )
+    assert (out1["y_morn_mean"] == 0.3).all() and (out1["y_morn_last"] == 0.3).all()
+    assert out1[["y_morn_mean", "y_morn_last"]].equals(out2[["y_morn_mean", "y_morn_last"]])
+
+
+def test_load_level_uses_only_days_ending_at_d_minus_2():
+    from model.features import LEVEL_DAYS, load_level
+
+    day = date(2026, 7, 15)
+    d1_start = operating_day_hours(date(2026, 7, 14))[0]
+    span = pd.date_range(
+        d1_start - pd.Timedelta(days=40), d1_start + pd.Timedelta(days=3), freq="h"
+    )
+    load = pd.Series(50_000.0, index=span)
+    load[load.index >= d1_start] = 99_999.0  # D-1 onward is not known at issue time
+    assert load_level(load, day) == 50_000.0
+    load[load.index < d1_start - pd.Timedelta(days=LEVEL_DAYS)] = 1.0  # outside the window
+    assert load_level(load, day) == 50_000.0
+
+
+def test_load_round_trips_through_its_level():
+    hours = operating_day_hours(date(2026, 7, 15))
+    df = pd.DataFrame({"y": 60_000.0, "cap": 50_000.0}, index=hours)
+    t = train.with_target(df, "load")
+    assert (t["yn"] == 1.2).all()
+    assert (train.to_mw(t["yn"].to_numpy(), df, "load") == 60_000.0).all()
+
+
+def test_recency_weights_halve_every_half_life(monkeypatch):
+    monkeypatch.setattr(train, "HALF_LIFE_DAYS", {"wind": 30.0})
+    rows = pd.DataFrame({"day": [date(2026, 7, 15), date(2026, 6, 15), date(2026, 5, 16)]})
+    assert np.allclose(train.recency_weights(rows, "wind"), [1.0, 0.5, 0.25])
+    assert train.recency_weights(rows, "solar") is None
+
+
+def test_load_delta_round_trips(monkeypatch):
+    monkeypatch.setattr(train, "LOAD_TARGET", "delta")
+    hours = operating_day_hours(date(2026, 7, 15))
+    df = pd.DataFrame({"y": 60_000.0, "cap": np.nan, "y_lag168": 55_000.0}, index=hours)
+    t = train.with_target(df, "load")
+    assert (t["yn"] == 5_000.0).all()
+    assert (train.to_mw(t["yn"].to_numpy(), df, "load") == 60_000.0).all()

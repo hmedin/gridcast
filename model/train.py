@@ -33,6 +33,12 @@ PARAMS = {
     "seed": 7,
 }
 ROUNDS = 600
+# Recency weighting: a training day's weight halves every HALF_LIFE_DAYS of age
+# (None = all days equal). Lets the model lean toward current demand and fleet levels.
+HALF_LIFE_DAYS: dict[str, float] = {"wind": 120.0}  # backtest: helps wind, not solar
+# Load target: "mw" learns load itself; "delta" learns the change from the same hour a
+# week earlier (y_lag168, known at issue time), so growth carries through.
+LOAD_TARGET = "mw"
 # 80% range: separate models for the 10th and 90th percentile (quantile loss).
 RANGE_QUANTILES = (0.1, 0.9)
 RANGE_ROUNDS = 300
@@ -45,30 +51,42 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         return [c for c in columns if c.startswith(ps)]
 
     lags = ["y_lag48", "y_lag168"]
+    morning = [c for c in ("y_morn_mean", "y_morn_last") if c in columns]
     if target == "load":
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"]
         return CALENDAR + weather + lags
     if target == "solar":
-        return ["hour", "doy_sin", "doy_cos", "sun_elev"] + pref("ghi_", "cc_") + lags
+        return ["hour", "doy_sin", "doy_cos", "sun_elev"] + pref("ghi_", "cc_") + lags + morning
     return (
         ["hour", "doy_sin", "doy_cos"]
         + pref("ws_", "wd_")
         + ["ws3_mean"]
         + [c for c in ("ws3_cap",) if c in columns]
         + lags
+        + morning
     )
 
 
 def with_target(df: pd.DataFrame, target: str) -> pd.DataFrame:
-    """Adds ``yn``, the value the models learn: MW for load, capacity factor otherwise."""
+    """Adds ``yn``, the value the models learn: capacity factor for solar and wind;
+    for load, load over its recent level (``cap``), or MW when no level is set."""
     df = df.copy()
-    df["yn"] = df["y"] if target == "load" else df["y"] / df["cap"]
+    if target == "load":
+        df["yn"] = df["y"] / df["cap"].fillna(1.0)
+        if LOAD_TARGET == "delta":
+            df["yn"] = df["yn"] - df["y_lag168"]
+    else:
+        df["yn"] = df["y"] / df["cap"]
     return df
 
 
 def to_mw(pred: np.ndarray | pd.Series, df: pd.DataFrame, target: str) -> pd.Series:
     p = pd.Series(np.asarray(pred, dtype=float), index=df.index)
-    return p if target == "load" else p.clip(lower=0) * df["cap"]
+    if target == "load":
+        if LOAD_TARGET == "delta":
+            p = p + df["y_lag168"].to_numpy()
+        return p * df["cap"].fillna(1.0)
+    return p.clip(lower=0) * df["cap"]
 
 
 def fit(train: pd.DataFrame, target: str):
@@ -76,8 +94,18 @@ def fit(train: pd.DataFrame, target: str):
 
     rows = train[train["yn"].notna()]
     cols = feature_columns(target, list(rows.columns))
-    ds = lgb.Dataset(rows[cols], rows["yn"], free_raw_data=False)
+    w = recency_weights(rows, target)
+    ds = lgb.Dataset(rows[cols], rows["yn"], weight=w, free_raw_data=False)
     return lgb.train(PARAMS, ds, num_boost_round=ROUNDS), cols
+
+
+def recency_weights(rows: pd.DataFrame, target: str) -> np.ndarray | None:
+    """Per-row weights from each row's age relative to the newest training day."""
+    hl = HALF_LIFE_DAYS.get(target)
+    if hl is None or rows.empty:
+        return None
+    age = (pd.to_datetime(rows["day"].max()) - pd.to_datetime(rows["day"])).dt.days.to_numpy()
+    return 0.5 ** (age / hl)
 
 
 def conformal_scale(y, lo, hi, target_coverage: float = 0.8) -> float:

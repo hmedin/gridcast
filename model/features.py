@@ -166,6 +166,20 @@ def actual_series(h: History, target: str) -> pd.Series:
     return h.load if target == "load" else h.renew[target]["actual_mw"]
 
 
+# Load is learned as a ratio to its recent level (mean of the LEVEL_DAYS ending at the
+# end of D-2, known at issue time), so demand growth carries through: tree models can't
+# extrapolate above the loads they trained on. Off: the full-year backtest found it
+# worse (3.18% vs 2.57% MAPE; docs/BACKTEST.md). Kept switchable.
+LOAD_LEVEL = False
+LEVEL_DAYS = 28
+
+
+def load_level(load: pd.Series, day: date) -> float | None:
+    end = operating_day_hours(day - timedelta(days=1))[0]  # start of D-1 = end of D-2
+    w = load[(load.index >= end - timedelta(days=LEVEL_DAYS)) & (load.index < end)]
+    return float(w.mean()) if w.notna().sum() >= 24 * LEVEL_DAYS // 2 else None
+
+
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     """One row per hour of ``day``: features, the actual (``y``, NaN if not yet known),
     and ``cap`` for solar/wind. None if the day's weather run isn't stored."""
@@ -180,7 +194,10 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     y = actual_series(h, target)
     f["y"] = y.reindex(hours).to_numpy()
     if target == "load":
-        f["cap"] = np.nan
+        lvl = load_level(h.load, day) if LOAD_LEVEL else None
+        if LOAD_LEVEL and lvl is None:
+            return None
+        f["cap"] = lvl if lvl is not None else np.nan
     else:
         cap = capacity(h.renew[target]["hsl_mw"], day)
         if cap is None:
@@ -200,11 +217,45 @@ def add_lags(frame: pd.DataFrame, h: History, target: str, drivers: list[str]) -
     """
     y = actual_series(h, target)
     idx = frame.index
-    scale = 1.0 if target == "load" else frame["cap"]
+    # Lags in the target's learned units: capacity factor, or load over its level.
+    scale = frame["cap"].fillna(1.0)
     for lag in (48, 168):
         frame[f"y_lag{lag}"] = y.reindex(idx - pd.Timedelta(hours=lag)).to_numpy() / scale
     for d in drivers:
         frame[f"{d}_lag168"] = frame[d].reindex(idx - pd.Timedelta(hours=168)).to_numpy()
+    return frame
+
+
+# Issue-time features for solar and wind: the morning of D-1, up to MORNING_END_HOUR
+# Central. ERCOT posts hourly actuals within minutes; ending at 08:00 leaves a two-hour
+# margin before the 10:00 issue time. Load has no equivalent (settled hourly load is
+# published the next day). Off: the full-year backtest found it made solar and wind
+# slightly worse (docs/BACKTEST.md). Kept switchable for later experiments.
+USE_MORNING = False
+MORNING_END_HOUR = 8
+
+
+def morning_window(day: date) -> pd.DatetimeIndex:
+    """UTC hour starts on D-1 from local midnight up to (not including) MORNING_END_HOUR."""
+    prev = operating_day_hours(day - timedelta(days=1))
+    local = prev.tz_convert(CT)
+    return prev[local.hour < MORNING_END_HOUR]
+
+
+def add_morning(frame: pd.DataFrame, h: History, target: str) -> pd.DataFrame:
+    """Mean and last-hour capacity factor on the morning of D-1, known at issue time."""
+    if target == "load" or not USE_MORNING:
+        return frame
+    y = actual_series(h, target)
+    mean, last = {}, {}
+    for d, g in frame.groupby("day"):
+        w = morning_window(d)
+        v = y.reindex(w)
+        cap = g["cap"].iloc[0]
+        mean[d] = v.mean() / cap if v.notna().any() else np.nan
+        last[d] = v.iloc[-1] / cap if len(v) and pd.notna(v.iloc[-1]) else np.nan
+    frame["y_morn_mean"] = frame["day"].map(mean)
+    frame["y_morn_last"] = frame["day"].map(last)
     return frame
 
 
@@ -216,5 +267,5 @@ def build(h: History, target: str, days: list[date], drivers: list[str]) -> pd.D
     frames = [f for d in warm + days if (f := day_frame(h, target, d)) is not None]
     if not frames:
         return pd.DataFrame()
-    frame = add_lags(pd.concat(frames), h, target, drivers)
+    frame = add_morning(add_lags(pd.concat(frames), h, target, drivers), h, target)
     return frame[frame["day"].isin(set(days))]

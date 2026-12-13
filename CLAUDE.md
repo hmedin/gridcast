@@ -22,7 +22,7 @@ to charge an EV.
 - PostgreSQL (hosted) for all data
 - pandas, LightGBM, SQLAlchemy
 - Scheduler on an always-on host (cron or a small worker service)
-- Dashboard: React + TypeScript (Vite, Recharts) in web/, served by nginx;
+- Dashboard: React + TypeScript (Vite, ECharts) in web/, served by nginx;
   JSON API with FastAPI in api/
 
 ## Commands
@@ -43,6 +43,9 @@ to charge an EV.
 ## Jobs
 - Every 5 min: pull latest ERCOT load, fuel mix, prices, curtailment;
   upsert into Postgres.
+- Every minute: check ERCOT's posting lists and fetch each report
+  (forecasts, solar/wind, outages, hourly load, day-ahead prices) as soon
+  as a new posting appears (pipeline.postings).
 - Hourly: pull NWS weather forecasts and observations.
 - Daily at issue time: train/predict, store locked forecasts for all
   three targets, plus a snapshot of ERCOT's forecasts at that time.
