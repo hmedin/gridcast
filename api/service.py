@@ -156,15 +156,149 @@ def negative_prices(neg: pd.DataFrame) -> dict:
 
 
 def carbon(ci: pd.DataFrame, n_best: int = 3) -> dict:
+    """Hourly intensity for a day, with the cleanest ``n_best``-hour window marked."""
     if ci.empty:
-        return {"hours": [], "cleanest": [], "cleanest_avg": None, "day_avg": None}
-    ci = ci.copy()
+        return {"hours": [], "window": None, "day_avg": None}
+    ci = ci.reset_index(drop=True).copy()
     ci["label"] = hour_labels(ci["hour"])
-    best = ci.nsmallest(min(n_best, len(ci)), "kg_per_mwh")
-    ci["cleanest"] = ci["hour"].isin(best["hour"])
+    window = best_window(ci, n_best)
+    ci["cleanest"] = ci.index.isin(window["hours"] if window else [])
     return {
         "hours": records(ci[["hour", "label", "kg_per_mwh", "cleanest"]]),
-        "cleanest": best.sort_values("hour")["label"].tolist(),
-        "cleanest_avg": clean(best["kg_per_mwh"].mean()),
+        "window": window,
         "day_avg": clean(ci["kg_per_mwh"].mean()),
     }
+
+
+CT_TZ = "America/Chicago"
+FUEL_ORDER = [  # stacking order bottom -> top; colours validated for this adjacency
+    "coal_and_lignite",
+    "nuclear",
+    "natural_gas",
+    "other",  # includes hydro (tiny in ERCOT)
+    "wind",
+    "solar",
+    "power_storage",
+]
+CHART_FUEL = {"hydro": "other"}
+CLEAN = {"nuclear", "hydro", "wind", "solar"}
+
+
+def forecast_range(df: pd.DataFrame, now: datetime) -> dict:
+    """Multi-day hourly series for the forecast chart, hours in US Central."""
+    out = df.copy()
+    out.index = out.index.tz_convert(CT_TZ)
+    out = out.rename_axis("hour").reset_index()
+    return {"now": clean(pd.Timestamp(now).tz_convert(CT_TZ)), "rows": records(out)}
+
+
+def now_panel(load: pd.DataFrame, mix: pd.DataFrame, price: pd.DataFrame) -> dict:
+    """Right-now numbers and the last 24 hours of generation by fuel."""
+    from model.carbon import intensity
+
+    out: dict = {"demand": None, "mix": [], "fuels": [], "price": None}
+    if len(load):
+        r = load.iloc[0]
+        vs = None
+        if pd.notna(r["ercot_latest_mw"]) and r["ercot_latest_mw"]:
+            vs = 100 * (r["load_mw"] - r["ercot_latest_mw"]) / r["ercot_latest_mw"]
+        out["demand"] = {
+            "mw": clean(r["load_mw"]),
+            "at": clean(pd.Timestamp(r["interval_start"]).tz_convert(CT_TZ)),
+            "vs_ercot_pct": clean(vs),
+        }
+    if len(price):
+        out["price"] = {
+            "usd_mwh": clean(price["price"].iloc[0]),
+            "at": clean(pd.Timestamp(price["interval_start"].iloc[0]).tz_convert(CT_TZ)),
+        }
+    if mix.empty:
+        return out
+    mix = mix.copy()
+    mix["t"] = pd.to_datetime(mix["t"], utc=True)
+    chart = mix.assign(fuel=mix["fuel"].replace(CHART_FUEL))
+    wide = chart.pivot_table(index="t", columns="fuel", values="mw", aggfunc="sum").sort_index()
+    fuels = [f for f in FUEL_ORDER if f in wide.columns] + sorted(
+        f for f in wide.columns if f not in FUEL_ORDER
+    )
+    last_t = wide.index.max()
+    last = mix[mix["t"] == last_t]
+    gen = last[last["mw"] > 0]
+    total = gen["mw"].sum()
+    renew = gen[gen["fuel"].isin(["wind", "solar"])]["mw"].sum()
+    clean_mw = gen[gen["fuel"].isin(CLEAN)]["mw"].sum()
+    storage = last[last["fuel"] == "power_storage"]["mw"].sum()
+    ci = intensity(last.rename(columns={"t": "interval_start"}))
+    out["latest"] = {
+        "at": clean(last_t.tz_convert(CT_TZ)),
+        "wind_solar_share": clean(renew / total) if total else None,
+        "clean_share": clean(clean_mw / total) if total else None,
+        "storage_mw": clean(storage),
+        "kg_per_mwh": clean(ci.iloc[0]) if len(ci) else None,
+    }
+    wide.index = wide.index.tz_convert(CT_TZ)
+    out["fuels"] = fuels
+    out["mix"] = records(wide[fuels].rename_axis("t").reset_index())
+    return out
+
+
+def best_window(ci: pd.DataFrame, hours: int = 3) -> dict | None:
+    """The run of ``hours`` consecutive hours with the lowest mean intensity."""
+    if len(ci) < hours:
+        return None
+    roll = ci["kg_per_mwh"].rolling(hours).mean()
+    end = int(roll.idxmin())
+    start = end - hours + 1
+    labels = list(ci["label"])
+    last_hour = pd.Timestamp(ci["hour"].iloc[end]) + pd.Timedelta(hours=1)
+    return {
+        "start": labels[start],
+        "end": last_hour.strftime("%I %p").lstrip("0"),
+        "kg_per_mwh": clean(roll.iloc[end]),
+        "hours": list(range(start, end + 1)),
+    }
+
+
+def price_trace(df: pd.DataFrame) -> list[dict]:
+    """One row per 15 minutes: real-time price, and the hour's day-ahead price."""
+    if df.empty:
+        return []
+    rt = df[df["market"] == "RT"].set_index("interval_start")["price"]
+    da = df[df["market"] == "DA"].set_index("interval_start")["price"]
+    ends = [rt.index.max()] if len(rt) else []
+    ends += [da.index.max() + pd.Timedelta(minutes=45)] if len(da) else []
+    starts = [s.index.min() for s in (rt, da) if len(s)]
+    if not starts:
+        return []
+    grid = pd.date_range(min(starts), max(ends), freq="15min")
+    out = pd.DataFrame(index=grid)
+    out["rt"] = rt.reindex(grid)
+    out["da"] = da.reindex(grid).ffill(limit=3)  # hourly price holds for the hour
+    out.index = out.index.tz_convert(CT_TZ)
+    return records(out.rename_axis("t").reset_index())
+
+
+HUB_ORDER = ["HB_HUBAVG", "HB_HOUSTON", "HB_NORTH", "HB_SOUTH", "HB_WEST", "HB_PAN"]
+
+
+def hub_prices(df: pd.DataFrame) -> list[dict]:
+    """Latest real-time price per hub, the change since the previous interval."""
+    out = []
+    for code in HUB_ORDER:
+        g = df[df["location"] == code].sort_values("interval_start")
+        if g.empty:
+            continue
+        last = g.iloc[-1]
+        prev = g.iloc[-2]["price"] if len(g) > 1 else None
+        out.append(
+            {
+                "code": code,
+                "name": locations.LABELS.get(code, code)
+                .replace(" (hub)", "")
+                .replace(" (hubs)", ""),
+                "price": clean(last["price"]),
+                "change": clean(last["price"] - prev) if prev is not None else None,
+                "at": clean(pd.Timestamp(last["interval_start"]).tz_convert(CT_TZ)),
+            }
+        )
+    return out

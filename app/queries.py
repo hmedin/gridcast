@@ -219,3 +219,91 @@ def fuel_mix_days(engine: Engine) -> list[date]:
         "FROM ercot_fuel_mix ORDER BY 1 DESC LIMIT 60",
     )
     return df["day"].tolist()
+
+
+def forecast_range(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
+    """Hourly actual, ERCOT day-ahead and our forecast for operating days
+    [start_day, end_day], indexed by UTC hour start."""
+    hours = pd.DatetimeIndex(
+        [h for d in pd.date_range(start_day, end_day).date for h in operating_day_hours(d)]
+    )
+    out = pd.DataFrame(index=hours)
+    out["actual"] = actuals(engine, target, hours[0], hours[-1] + pd.Timedelta(hours=1))
+    e = ercot_day_ahead(engine, target, start_day, end_day)
+    out["ercot"] = e.set_index("interval_start")["forecast_mw"] if len(e) else None
+    o = our_forecast(engine, target, start_day, end_day)
+    out["gridcast"] = o.set_index("interval_start")["forecast_mw"] if len(o) else None
+    return out
+
+
+def latest_load(engine: Engine) -> pd.DataFrame:
+    """Newest 5-minute system load, plus ERCOT's latest forecast for that hour."""
+    return _df(
+        engine,
+        """
+        SELECT l.interval_start, l.load_mw,
+               (SELECT forecast_mw FROM ercot_forecast_latest f
+                 WHERE f.target = 'load' AND f.interval_start = date_trunc('hour', l.interval_start)
+               ) AS ercot_latest_mw
+        FROM ercot_load l
+        WHERE l.resolution_min = 5
+        ORDER BY l.interval_start DESC LIMIT 1
+        """,
+    )
+
+
+def fuel_mix_recent(engine: Engine, hours: int = 24) -> pd.DataFrame:
+    """Generation by fuel for the last ``hours``, averaged to 15 minutes."""
+    return _df(
+        engine,
+        """
+        SELECT to_timestamp(floor(extract(epoch FROM interval_start) / 900) * 900) AS t,
+               fuel, avg(mw) AS mw
+        FROM ercot_fuel_mix
+        WHERE interval_start > (SELECT max(interval_start) FROM ercot_fuel_mix)
+                               - make_interval(hours => :h)
+        GROUP BY 1, 2
+        ORDER BY 1
+        """,
+        h=hours,
+    )
+
+
+def latest_price(engine: Engine, location: str = "HB_HUBAVG") -> pd.DataFrame:
+    return _df(
+        engine,
+        "SELECT interval_start, price FROM ercot_spp WHERE market = 'RT' AND location = :loc "
+        "ORDER BY interval_start DESC LIMIT 1",
+        loc=location,
+    )
+
+
+def price_trace(engine: Engine, location: str, start, end) -> pd.DataFrame:
+    """Real-time (15-min) and day-ahead (hourly) prices for one location in [start, end)."""
+    df = _df(
+        engine,
+        "SELECT market, interval_start, price FROM ercot_spp "
+        "WHERE location = :loc AND interval_start >= :a AND interval_start < :b "
+        "ORDER BY interval_start",
+        loc=location,
+        a=start,
+        b=end,
+    )
+    df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return df
+
+
+def hub_prices(engine: Engine) -> pd.DataFrame:
+    """Latest two real-time prices at each trading hub (for value + change)."""
+    return _df(
+        engine,
+        """
+        SELECT location, interval_start, price FROM (
+            SELECT location, interval_start, price,
+                   row_number() OVER (PARTITION BY location ORDER BY interval_start DESC) AS rn
+            FROM ercot_spp
+            WHERE market = 'RT' AND location LIKE 'HB\\_%%'
+              AND interval_start > now() - interval '1 day'
+        ) x WHERE rn <= 2
+        """,
+    )

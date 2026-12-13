@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 from typing import Literal
 
+import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 
 from api import service
@@ -106,6 +107,28 @@ def forecast(target: Target = "load", day: date | None = None) -> dict:
     }
 
 
+@app.get("/api/forecast-range")
+@cached
+def forecast_range(target: Target = "load", days: int = Query(7, ge=2, le=31)) -> dict:
+    end = today() + timedelta(days=1)
+    start = end - timedelta(days=days)
+    out = service.forecast_range(
+        queries.forecast_range(engine(), target, start, end), datetime.now(UTC)
+    )
+    return {"target": target, "start": start.isoformat(), "end": end.isoformat(), **out}
+
+
+@app.get("/api/now")
+@cached
+def now() -> dict:
+    e = engine()
+    out = service.now_panel(
+        queries.latest_load(e), queries.fuel_mix_recent(e, 24), queries.latest_price(e)
+    )
+    out["hubs"] = service.hub_prices(queries.hub_prices(e))
+    return out
+
+
 @app.get("/api/curtailment")
 @cached
 def curtailment(days: int = Query(90, ge=7, le=400)) -> dict:
@@ -124,6 +147,23 @@ def negative_prices(location: str = "HB_HUBAVG", days: int = Query(30, ge=7, le=
     if location not in queries.price_locations(engine()):
         raise HTTPException(404, "unknown location")
     return service.negative_prices(queries.negative_price_hours(engine(), location, days))
+
+
+@app.get("/api/prices/trace")
+@cached
+def price_trace(location: str = "HB_HUBAVG", hours: int = Query(36, ge=6, le=96)) -> dict:
+    from pipeline.config import operating_day_hours
+
+    if location not in queries.price_locations(engine()):
+        raise HTTPException(404, "unknown location")
+    end = operating_day_hours(today() + timedelta(days=1))[-1] + timedelta(hours=1)
+    start = datetime.now(UTC) - timedelta(hours=hours)
+    df = queries.price_trace(engine(), location, start, end)
+    return {
+        "location": location,
+        "now": service.clean(pd.Timestamp.now(tz=UTC).tz_convert(service.CT_TZ)),
+        "rows": service.price_trace(df),
+    }
 
 
 @app.get("/api/carbon/days")

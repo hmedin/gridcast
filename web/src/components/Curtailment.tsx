@@ -1,32 +1,27 @@
 import { useApi, type Curtailment as C } from '../api'
 import { fmtNum, fmtShortDay } from '../format'
 import { BarsChart } from './charts'
-import { Loadable, Stat } from './ui'
+import { Kpi, Loadable, Panel } from './ui'
 
 export function Curtailment() {
   const c = useApi<C>('/api/curtailment?days=90')
   return (
-    <section>
-      <h2>Curtailment (estimate)</h2>
-      <p className="sub">
-        Each hour's high sustained limit (what plants said they could produce) minus what they produced. Includes
-        cutbacks for price as well as grid limits; an estimate, not an official ERCOT figure.
-      </p>
-      <div className="grid-2">
+    <Panel id="curtailment" title="Curtailment (estimate)"
+      desc="Each hour's high sustained limit (what plants said they could produce) minus what they produced, per day. Includes cutbacks for price as well as grid limits, so it's an estimate, not an official ERCOT figure.">
+      <div className="subpanel-grid">
         {(['solar', 'wind'] as const).map((t) => {
           const d = c.data?.[t]
           return (
-            <div className="card" key={t}>
-              <h3>{t === 'solar' ? 'Solar' : 'Wind'}</h3>
-              <Loadable loading={c.loading} error={c.error} empty={!d}>
+            <div key={t}>
+              <Loadable loading={c.loading} error={c.error} empty={!d} height={240}>
                 {d && (
                   <>
-                    <Stat label="Curtailed, last 30 days" value={`${fmtNum(d.last30_gwh)} GWh`} />
-                    <p className="note" style={{ marginTop: 2 }}>
-                      {d.share == null ? '' : `${(d.share * 100).toFixed(1)}% of potential output over ${d.days} days`}
-                    </p>
+                    <div className="kpis" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                      <Kpi label={`${t === 'solar' ? 'Solar' : 'Wind'}, last 30 days`} value={`${fmtNum(d.last30_gwh)} GWh`} sub="curtailed" />
+                      <Kpi label="Share of potential" value={d.share == null ? 'n/a' : `${(d.share * 100).toFixed(1)}%`} sub={`over ${d.days} days`} />
+                    </div>
                     <BarsChart data={d.series} x="day" y="curtailed_mwh" name="Curtailed" xFormat={fmtShortDay}
-                      format={(v) => `${fmtNum(v)} MWh`} yLabel="MWh per day" />
+                      format={(v) => `${fmtNum(v)} MWh`} />
                   </>
                 )}
               </Loadable>
@@ -34,6 +29,6 @@ export function Curtailment() {
           )
         })}
       </div>
-    </section>
+    </Panel>
   )
 }

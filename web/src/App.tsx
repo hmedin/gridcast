@@ -1,28 +1,31 @@
 import { Curtailment } from './components/Curtailment'
+import { DayAhead } from './components/DayAhead'
 import { EvHours } from './components/EvHours'
-import { ForecastVsActual } from './components/ForecastVsActual'
-import { NegativePrices } from './components/NegativePrices'
-import { Scorecard } from './components/Scorecard'
-import { StatusBar } from './components/StatusBar'
+import { Prices } from './components/Prices'
+import { RightNow } from './components/RightNow'
+import { StatusChips } from './components/StatusChips'
 
 export default function App() {
   return (
     <main className="page">
       <header>
-        <h1>gridcast</h1>
+        <p className="eyebrow">gridcast · hmedin.dev</p>
+        <h1>The Texas grid, forecast in public</h1>
         <p className="lede">
-          Can a model built only on public data forecast the Texas grid as well as ERCOT? Every morning we lock a
-          forecast for the next day by 10:00 CT and grade it against what happened and against ERCOT's day-ahead
-          forecast.
+          ERCOT's grid, live, with a next-day forecast built only from public data and scored every day against ERCOT's
+          own. Times are US Central.
         </p>
-        <StatusBar />
+        <StatusChips />
       </header>
-      <Scorecard />
-      <ForecastVsActual />
-      <Curtailment />
-      <NegativePrices />
+      <RightNow />
+      <DayAhead />
       <EvHours />
-      <footer>Data: ERCOT, NOAA HRRR, NWS. Times in US Central.</footer>
+      <Prices />
+      <Curtailment />
+      <footer>
+        Data: ERCOT (load, fuel mix, prices, forecasts), NOAA HRRR and NWS (weather). Forecasts are locked at 10:00 CT the
+        day before and never edited.
+      </footer>
     </main>
   )
 }

@@ -1,6 +1,16 @@
 import type { ReactNode } from 'react'
 
-export function Segmented<T extends string>(props: {
+export function Panel(props: { title: string; desc?: ReactNode; children: ReactNode; id?: string }) {
+  return (
+    <section className="panel" id={props.id} aria-labelledby={props.id ? `${props.id}-h` : undefined}>
+      <h2 id={props.id ? `${props.id}-h` : undefined}>{props.title}</h2>
+      {props.desc && <p className="desc">{props.desc}</p>}
+      {props.children}
+    </section>
+  )
+}
+
+export function Toggle<T extends string | number>(props: {
   label: string
   options: readonly T[]
   value: T
@@ -8,24 +18,22 @@ export function Segmented<T extends string>(props: {
   format?: (v: T) => string
 }) {
   return (
-    <div className="control">
-      <label>{props.label}</label>
-      <div className="seg" role="group" aria-label={props.label}>
-        {props.options.map((o) => (
-          <button key={o} type="button" aria-pressed={o === props.value} onClick={() => props.onChange(o)}>
-            {props.format ? props.format(o) : o}
-          </button>
-        ))}
-      </div>
+    <div className="toggle" role="group" aria-label={props.label}>
+      {props.options.map((o) => (
+        <button key={String(o)} type="button" aria-pressed={o === props.value} onClick={() => props.onChange(o)}>
+          {props.format ? props.format(o) : String(o)}
+        </button>
+      ))}
     </div>
   )
 }
 
-export function Stat(props: { label: string; value: ReactNode; small?: boolean; title?: string }) {
+export function Kpi(props: { label: string; value: ReactNode; sub?: ReactNode; muted?: boolean }) {
   return (
-    <div title={props.title}>
-      <div className="stat-label">{props.label}</div>
-      <div className={props.small ? 'stat small' : 'stat'}>{props.value}</div>
+    <div className="kpi">
+      <div className="k">{props.label}</div>
+      <div className={props.muted ? 'v muted' : 'v'}>{props.value}</div>
+      {props.sub && <div className="s">{props.sub}</div>}
     </div>
   )
 }
@@ -36,10 +44,11 @@ export function Loadable(props: {
   error: string | null
   empty?: boolean
   emptyText?: string
+  height?: number
   children: ReactNode
 }) {
   if (props.error) return <div className="empty">Couldn't load this ({props.error}).</div>
-  if (props.loading) return <div className="skeleton" aria-busy="true" />
+  if (props.loading) return <div className="skeleton" style={{ height: props.height }} aria-busy="true" />
   if (props.empty) return <div className="empty">{props.emptyText ?? 'No data yet.'}</div>
   return <>{props.children}</>
 }

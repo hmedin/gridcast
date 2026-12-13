@@ -2,49 +2,88 @@ import { useEffect, useState } from 'react'
 
 /** Chart colours from the validated palette. Light and dark are each chosen, not flipped. */
 export interface ChartTheme {
-  surface: string
+  dark: boolean
+  panel: string
   ink: string
   ink2: string
   grid: string
   axis: string
-  series: [string, string, string] // actual/ercot, ercot/gridcast...: fixed slot per entity
-  emphasis: string
-  muted: string
+  ercot: string // slot 2, dashed
+  gridcast: string // slot 3
+  bar: string // slot 1
+  barMuted: string // lighter/darker step of slot 1, for non-highlighted bars
+  barStrong: string // emphasis step of slot 1
+  fuel: Record<string, string>
+}
+
+// Stacking order bottom -> top; adjacent pairs validated for colour-blind separation
+// in both modes (coal, nuclear, gas, other, wind, solar, storage).
+export const FUELS = ['coal_and_lignite', 'nuclear', 'natural_gas', 'other', 'wind', 'solar', 'power_storage'] as const
+export const FUEL_LABEL: Record<string, string> = {
+  coal_and_lignite: 'Coal',
+  nuclear: 'Nuclear',
+  natural_gas: 'Gas',
+  other: 'Other + hydro',
+  wind: 'Wind',
+  solar: 'Solar',
+  power_storage: 'Batteries',
 }
 
 export const LIGHT: ChartTheme = {
-  surface: '#ffffff',
+  dark: false,
+  panel: '#ffffff',
   ink: '#191919',
-  ink2: '#666666',
-  grid: '#e7e7e7',
-  axis: '#c2c2c2',
-  series: ['#257de0', '#f47230', '#00b894'],
-  emphasis: '#1757ac',
-  muted: '#9dc8f7',
+  ink2: '#5f6368',
+  grid: '#eceef1',
+  axis: '#c9cdd2',
+  ercot: '#f47230',
+  gridcast: '#00b894',
+  bar: '#257de0',
+  barMuted: '#b6d5f8',
+  barStrong: '#1757ac',
+  fuel: {
+    coal_and_lignite: '#ec4647',
+    nuclear: '#6a4ce2',
+    natural_gas: '#f47230',
+    other: '#257de0',
+    wind: '#00b894',
+    solar: '#f2a600',
+    power_storage: '#ee7fac',
+  },
 }
 export const DARK: ChartTheme = {
-  surface: '#191919',
-  ink: '#efefef',
-  ink2: '#9c9c9c',
-  grid: '#303030',
-  axis: '#474747',
-  series: ['#338ced', '#e76624', '#00a888'],
-  emphasis: '#84b9f3',
-  muted: '#1b64be',
+  dark: true,
+  panel: '#14171c',
+  ink: '#eef0f2',
+  ink2: '#a3a9b1',
+  grid: '#232830',
+  axis: '#3a414b',
+  ercot: '#e76624',
+  gridcast: '#00a888',
+  bar: '#338ced',
+  barMuted: '#1b4a7e',
+  barStrong: '#84b9f3',
+  fuel: {
+    coal_and_lignite: '#eb6263',
+    nuclear: '#9887ef',
+    natural_gas: '#e76624',
+    other: '#338ced',
+    wind: '#00a888',
+    solar: '#d28e05',
+    power_storage: '#e24d8b',
+  },
 }
 
-const query = '(prefers-color-scheme: dark)'
-
-export function useChartTheme(): ChartTheme {
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches)
+function useMedia(query: string): boolean {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches)
   useEffect(() => {
     const m = window.matchMedia(query)
-    const on = (e: MediaQueryListEvent) => setDark(e.matches)
+    const on = (e: MediaQueryListEvent) => setMatch(e.matches)
     m.addEventListener('change', on)
     return () => m.removeEventListener('change', on)
-  }, [])
-  return dark ? DARK : LIGHT
+  }, [query])
+  return match
 }
 
-/** Each entity keeps its slot everywhere, whatever else is on the chart. */
-export const SLOT = { actual: 0, ercot: 1, gridcast: 2 } as const
+export const useChartTheme = (): ChartTheme => (useMedia('(prefers-color-scheme: dark)') ? DARK : LIGHT)
+export const useIsMobile = (): boolean => useMedia('(max-width: 720px)')

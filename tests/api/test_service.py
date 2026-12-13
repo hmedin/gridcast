@@ -58,12 +58,36 @@ def test_hour_labels_mark_the_repeated_fall_back_hour():
     assert list(service.hour_labels(hours)) == ["12 AM", "1 AM", "1 AM (CST)", "2 AM"]
 
 
-def test_carbon_picks_the_three_cleanest_hours():
-    hours = pd.date_range("2026-07-15", periods=5, freq="h", tz="America/Chicago")
-    ci = pd.DataFrame({"hour": hours, "kg_per_mwh": [300, 100, 200, 150, 400]})
+def test_carbon_marks_the_cleanest_three_hour_window():
+    hours = pd.date_range("2026-07-15", periods=6, freq="h", tz="America/Chicago")
+    ci = pd.DataFrame({"hour": hours, "kg_per_mwh": [300, 100, 400, 120, 110, 130]})
     out = service.carbon(ci)
-    assert out["cleanest"] == ["1 AM", "2 AM", "3 AM"]
-    assert out["cleanest_avg"] == 150
+    # 1-3 AM averages 207; 3-6 AM averages 120, the cleanest consecutive run
+    assert out["window"]["start"] == "3 AM" and out["window"]["end"] == "6 AM"
+    assert [h["cleanest"] for h in out["hours"]] == [False, False, False, True, True, True]
+    assert out["window"]["kg_per_mwh"] == 120
+
+
+def test_now_panel_shares_and_carbon():
+    t = pd.Timestamp("2026-12-12 18:00", tz="UTC")
+    mix = pd.DataFrame(
+        {
+            "t": [t] * 4,
+            "fuel": ["wind", "solar", "natural_gas", "power_storage"],
+            "mw": [20_000.0, 10_000.0, 30_000.0, -2_000.0],
+        }
+    )
+    load = pd.DataFrame(
+        {"interval_start": [t], "load_mw": [60_600.0], "ercot_latest_mw": [60_000.0]}
+    )
+    price = pd.DataFrame({"interval_start": [t], "price": [-4.5]})
+    out = service.now_panel(load, mix, price)
+    assert out["latest"]["wind_solar_share"] == 0.5
+    assert out["latest"]["kg_per_mwh"] == 215.0  # 30 GW gas x 430 / 60 GW
+    assert out["latest"]["storage_mw"] == -2000.0
+    assert round(out["demand"]["vs_ercot_pct"], 6) == 1.0
+    assert out["fuels"] == ["natural_gas", "wind", "solar", "power_storage"]
+    assert out["price"]["usd_mwh"] == -4.5
 
 
 def test_curtailment_share_over_last_30_days():
@@ -85,3 +109,32 @@ def test_price_locations_are_ordered_and_labelled():
     out = service.price_locations(["LZ_WEST", "HB_HUBAVG"])
     assert out["default"] == "HB_HUBAVG"
     assert [x["code"] for x in out["locations"]] == ["HB_HUBAVG", "LZ_WEST"]
+
+
+def test_price_trace_holds_day_ahead_through_the_hour():
+    t = pd.Timestamp("2026-12-12 18:00", tz="UTC")
+    df = pd.DataFrame(
+        {
+            "market": ["DA", "RT", "RT"],
+            "interval_start": [t, t, t + pd.Timedelta(minutes=30)],
+            "price": [20.0, -5.0, 3.0],
+        }
+    )
+    rows = service.price_trace(df)
+    assert [r["da"] for r in rows] == [20.0, 20.0, 20.0, 20.0]
+    assert [r["rt"] for r in rows] == [-5.0, None, 3.0, None]
+
+
+def test_hub_prices_in_fixed_order_with_change():
+    t = pd.Timestamp("2026-12-12 18:00", tz="UTC")
+    df = pd.DataFrame(
+        {
+            "location": ["HB_WEST", "HB_HUBAVG", "HB_HUBAVG"],
+            "interval_start": [t, t - pd.Timedelta(minutes=15), t],
+            "price": [-2.0, 20.0, 22.5],
+        }
+    )
+    out = service.hub_prices(df)
+    assert [h["code"] for h in out] == ["HB_HUBAVG", "HB_WEST"]
+    assert out[0]["change"] == 2.5 and out[1]["change"] is None
+    assert out[0]["name"] == "Texas average"

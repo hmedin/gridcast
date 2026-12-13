@@ -58,10 +58,33 @@ export interface CarbonHour { hour: string; label: string; kg_per_mwh: number; c
 export interface Carbon {
   day: string
   hours: CarbonHour[]
-  cleanest: string[]
-  cleanest_avg: number | null
+  window: { start: string; end: string; kg_per_mwh: number; hours: number[] } | null
   day_avg: number | null
 }
+
+export interface ForecastRange {
+  target: Target
+  now: string
+  rows: { hour: string; actual: number | null; ercot: number | null; gridcast: number | null }[]
+}
+
+export interface HubPrice { code: string; name: string; price: number; change: number | null; at: string }
+export interface Now {
+  demand: { mw: number; at: string; vs_ercot_pct: number | null } | null
+  price: { usd_mwh: number; at: string } | null
+  latest?: {
+    at: string
+    wind_solar_share: number | null
+    clean_share: number | null
+    storage_mw: number
+    kg_per_mwh: number | null
+  }
+  fuels: string[]
+  mix: Record<string, number | string>[]
+  hubs: HubPrice[]
+}
+
+export interface PriceTrace { location: string; now: string; rows: { t: string; rt: number | null; da: number | null }[] }
 
 export interface ApiState<T> { data: T | null; error: string | null; loading: boolean }
 
