@@ -1,8 +1,8 @@
 """ERCOT hourly wind output and HSL by geographic region (NP4-742-CD), for per-region
 wind models (docs/BACKTEST.md suggestion 5).
 
-Each day's last posting (around 23:55 CT) carries that day's hourly actuals, so the
-backfill takes one posting per day from ERCOT's archive API.
+Each posting carries several days of hourly actuals; the backfill takes day D from
+the next day's last posting (around 23:55 CT), the first that has all of D.
 
     uv run python -m pipeline.wind_region --start 2024-11-01 --end 2026-12-13
 """
@@ -61,7 +61,7 @@ def backfill(engine, start: date, end: date) -> None:
                 text(
                     "SELECT (interval_start AT TIME ZONE 'America/Chicago')::date d "
                     "FROM ercot_wind_region "
-                    "GROUP BY 1 HAVING count(*) >= 5 * 23"
+                    "GROUP BY 1 HAVING count(*) >= 5 * 24"
                 )
             )
         }
@@ -73,7 +73,8 @@ def backfill(engine, start: date, end: date) -> None:
     log.info("wind_region: %d days to fetch", len(days))
     api = api_client()
     for i, d in enumerate(days, 1):
-        a = pd.Timestamp(d, tz="US/Central") + pd.Timedelta(hours=23)
+        # the next day's last posting: day d's own 23:55 posting lacks its final hour
+        a = pd.Timestamp(d + timedelta(days=1), tz="US/Central") + pd.Timedelta(hours=23)
         try:
             df = with_retries(
                 api.get_wind_actual_and_forecast_by_geographical_region_hourly,
