@@ -180,6 +180,9 @@ class Forecast(Base):
     model: Mapped[str] = mapped_column(String(16), primary_key=True)
     interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
     forecast_mw: Mapped[float] = mapped_column(Float)
+    # 80% range: 10th and 90th percentile forecasts (null for models without them)
+    p10_mw: Mapped[float | None] = mapped_column(Float)
+    p90_mw: Mapped[float | None] = mapped_column(Float)
     issued_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     model_version: Mapped[str] = mapped_column(Text)
     weather_run: Mapped[str | None] = mapped_column(Text)  # e.g. "hrrr 2026-12-12T06Z"
@@ -190,16 +193,20 @@ class Grade(Base):
 
     forecaster: gridcast | baseline | ercot_da | ercot_latest.
     Metrics per CLAUDE.md: load -> MAPE + MAE; solar/wind -> MAE + nMAE (by capacity).
+    basis: "output" (vs delivered generation) or "potential" (vs max(actual, HSL),
+    solar/wind only), see model.metrics. coverage: share of hours inside the 80% range.
     """
 
     __tablename__ = "grade"
     operating_day: Mapped[date] = mapped_column(Date, primary_key=True)
     target: Mapped[str] = mapped_column(String(8), primary_key=True)
     forecaster: Mapped[str] = mapped_column(String(16), primary_key=True)
+    basis: Mapped[str] = mapped_column(String(10), primary_key=True, server_default="output")
     mape: Mapped[float | None] = mapped_column(Float)
     mae_mw: Mapped[float] = mapped_column(Float)
     nmae: Mapped[float | None] = mapped_column(Float)
     n_hours: Mapped[int] = mapped_column(SmallInteger)
+    coverage: Mapped[float | None] = mapped_column(Float)
     graded_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
 
 

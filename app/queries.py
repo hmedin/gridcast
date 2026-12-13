@@ -46,8 +46,11 @@ def open_gaps(engine: Engine) -> int:
     )
 
 
-def actuals(engine: Engine, target: str, start, end) -> pd.Series:
-    """Hourly actuals in MW for [start, end), indexed by UTC hour start."""
+def actuals(engine: Engine, target: str, start, end, basis: str = "output") -> pd.Series:
+    """Hourly actuals in MW for [start, end), indexed by UTC hour start.
+
+    For solar/wind, ``basis="potential"`` returns max(actual, HSL): what the fleet
+    could have produced before curtailment (see model.metrics)."""
     if target == "load":
         df = _df(
             engine,
@@ -59,8 +62,14 @@ def actuals(engine: Engine, target: str, start, end) -> pd.Series:
     else:
         df = _df(
             engine,
-            "SELECT interval_start, actual_mw AS mw FROM ercot_renewables "
-            "WHERE target = :t AND interval_start >= :a AND interval_start < :b",
+            "SELECT interval_start, "
+            + (
+                "GREATEST(actual_mw, hsl_mw) AS mw"  # GREATEST ignores NULLs in Postgres
+                if basis == "potential"
+                else "actual_mw AS mw"
+            )
+            + " FROM ercot_renewables WHERE target = :t"
+            " AND interval_start >= :a AND interval_start < :b",
             t=target,
             a=start,
             b=end,
@@ -97,16 +106,19 @@ def our_forecast(engine: Engine, target: str, start_day: date, end_day: date) ->
     return df
 
 
-def grades(engine: Engine, start_day: date, end_day: date) -> pd.DataFrame:
+def grades(engine: Engine, start_day: date, end_day: date, basis: str = "output") -> pd.DataFrame:
     return _df(
         engine,
-        "SELECT * FROM grade WHERE operating_day >= :a AND operating_day <= :b",
+        "SELECT * FROM grade WHERE operating_day >= :a AND operating_day <= :b AND basis = :basis",
         a=start_day,
         b=end_day,
+        basis=basis,
     )
 
 
-def ercot_daily_error(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
+def ercot_daily_error(
+    engine: Engine, target: str, start_day: date, end_day: date, basis: str = "output"
+) -> pd.DataFrame:
     """Daily error of ERCOT's day-ahead forecast (MAPE for load, MAE otherwise).
 
     Computed from snapshots and actuals so it is available before our own grading runs.
@@ -119,6 +131,7 @@ def ercot_daily_error(engine: Engine, target: str, start_day: date, end_day: dat
         target,
         operating_day_hours(start_day)[0],
         operating_day_hours(end_day)[-1] + pd.Timedelta(hours=1),
+        basis,
     )
     rows = []
     for day, g in snaps.groupby("operating_day"):
@@ -141,7 +154,10 @@ def forecast_vs_actual(engine: Engine, target: str, day: date) -> pd.DataFrame:
     """One operating day, hourly: actual, ERCOT day-ahead and our forecast (local time)."""
     hours = operating_day_hours(day)
     out = pd.DataFrame(index=hours)
-    out["actual"] = actuals(engine, target, hours[0], hours[-1] + pd.Timedelta(hours=1))
+    end = hours[-1] + pd.Timedelta(hours=1)
+    out["actual"] = actuals(engine, target, hours[0], end)
+    if target != "load":
+        out["potential"] = actuals(engine, target, hours[0], end, "potential")
     e = ercot_day_ahead(engine, target, day, day)
     out["ercot_day_ahead"] = e.set_index("interval_start")["forecast_mw"]
     o = our_forecast(engine, target, day, day)
@@ -228,7 +244,10 @@ def forecast_range(engine: Engine, target: str, start_day: date, end_day: date) 
         [h for d in pd.date_range(start_day, end_day).date for h in operating_day_hours(d)]
     )
     out = pd.DataFrame(index=hours)
-    out["actual"] = actuals(engine, target, hours[0], hours[-1] + pd.Timedelta(hours=1))
+    end = hours[-1] + pd.Timedelta(hours=1)
+    out["actual"] = actuals(engine, target, hours[0], end)
+    if target != "load":
+        out["potential"] = actuals(engine, target, hours[0], end, "potential")
     e = ercot_day_ahead(engine, target, start_day, end_day)
     out["ercot"] = e.set_index("interval_start")["forecast_mw"] if len(e) else None
     o = our_forecast(engine, target, start_day, end_day)

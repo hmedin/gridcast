@@ -75,23 +75,45 @@ def metric_for(target: str) -> str:
     return "mape" if target == "load" else "mae_mw"
 
 
-def scorecard_entry(target: str, ercot_err: pd.DataFrame, graded: pd.DataFrame) -> dict:
-    """Rolling-window averages of daily error: ERCOT day-ahead vs ours."""
+def _window(target: str, ercot_err: pd.DataFrame, graded: pd.DataFrame) -> dict:
     m = metric_for(target)
     e = float(ercot_err[m].mean()) if len(ercot_err) else None
     ours = graded[(graded["target"] == target) & (graded["forecaster"] == "gridcast")]
     o = float(ours[m].mean()) if len(ours) else None
-    verdict = None if o is None or e is None else ("win" if o <= e else "lose")
     return {
-        "target": target,
-        "metric": "MAPE" if target == "load" else "MAE",
-        "unit": "%" if target == "load" else "MW",
         "ercot": clean(e),
         "ercot_days": len(ercot_err),
         "gridcast": clean(o),
         "gridcast_days": len(ours),
-        "verdict": verdict,
+        "verdict": None if o is None or e is None else ("win" if o <= e else "lose"),
     }
+
+
+def scorecard_entry(
+    target: str,
+    ercot_err: pd.DataFrame,
+    graded: pd.DataFrame,
+    ercot_err_potential: pd.DataFrame | None = None,
+    graded_potential: pd.DataFrame | None = None,
+) -> dict:
+    """Rolling-window averages of daily error: ERCOT day-ahead vs ours.
+
+    Solar/wind also carry ``potential``: the same scores graded against what the
+    fleet could have produced (max(actual, HSL)), see model.metrics."""
+    out = {
+        "target": target,
+        "metric": "MAPE" if target == "load" else "MAE",
+        "unit": "%" if target == "load" else "MW",
+        **_window(target, ercot_err, graded),
+        "potential": None,
+    }
+    if target != "load" and ercot_err_potential is not None:
+        out["potential"] = _window(
+            target,
+            ercot_err_potential,
+            graded_potential if graded_potential is not None else graded.iloc[0:0],
+        )
+    return out
 
 
 def daily_error(target: str, ercot_err: pd.DataFrame, graded: pd.DataFrame) -> list[dict]:

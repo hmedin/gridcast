@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from model import baselines, features, train
-from model.metrics import mae, mape
+from model.metrics import mae, mape, potential
 from pipeline.config import CT, DATA_DIR
 
 MIN_TRAIN_DAYS = 60
@@ -48,6 +48,11 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
         res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
         res["ercot"] = ercot.reindex(test.index)
         res["cap"] = test["cap"]
+        if target != "load":
+            r = h.renew[target]
+            res["potential"] = potential(
+                r["actual_mw"].reindex(test.index), r["hsl_mw"].reindex(test.index)
+            )
         out.append(res)
     return pd.concat(out) if out else pd.DataFrame()
 
@@ -62,6 +67,9 @@ def summary(res: pd.DataFrame, target: str) -> pd.DataFrame:
             r["MAPE_%"] = mape(common["actual"], common[who])
         else:
             r["nMAE_%"] = 100 * r["MAE_MW"] / common["cap"].mean()
+            if "potential" in common:  # graded against what the fleet could have produced
+                r["MAE_vs_potential_MW"] = mae(common["potential"], common[who])
+                r["nMAE_vs_potential_%"] = 100 * r["MAE_vs_potential_MW"] / common["cap"].mean()
         rows.append(r)
     daily = common.groupby("day").apply(
         lambda g: pd.Series(

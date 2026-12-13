@@ -3,6 +3,12 @@
 - load:        MAPE (%) and MAE (MW)
 - solar, wind: MAE (MW) and nMAE = MAE / installed capacity (%); MAPE breaks near zero.
 
+Solar and wind are graded two ways (both shown, neither replaces the other):
+- "output":    against what plants delivered (ERCOT's actual generation);
+- "potential": against what they could have produced, max(actual, HSL). ERCOT's
+  solar/wind forecasts predict potential, so grading them only against curtailed
+  output penalises ERCOT for curtailment, which isn't a forecasting error.
+
 Every metric is computed on the hours where both the forecast and the actual exist,
 so two forecasts are only compared on the same hours.
 """
@@ -43,3 +49,14 @@ def nmae(actual: pd.Series, forecast: pd.Series, capacity_mw: float | None) -> f
 
 def n_hours(actual: pd.Series, forecast: pd.Series) -> int:
     return len(aligned(actual, forecast)[0])
+
+
+BASES = ("output", "potential")
+
+
+def potential(actual: pd.Series, hsl: pd.Series) -> pd.Series:
+    """What the fleet could have produced each hour: the larger of actual output and
+    the high sustained limit (HSL can lag slightly below actual). Missing HSL falls
+    back to actual."""
+    a, h = actual.align(hsl)
+    return pd.concat([a, h], axis=1).max(axis=1, skipna=True).where(a.notna() | h.notna())

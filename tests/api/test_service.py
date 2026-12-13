@@ -202,3 +202,13 @@ def test_grid_conditions_latest_and_spare():
     assert out["latest"]["spare_mw"] == 23163.0
     assert out["latest"]["min_48h_mw"] == 9000.0
     assert len(out["rows"]) == 2
+
+
+def test_scorecard_carries_potential_basis_for_solar_only():
+    err = pd.DataFrame({"operating_day": [1, 2], "mae_mw": [900.0, 1100.0], "mape": [None, None]})
+    err_p = pd.DataFrame({"operating_day": [1, 2], "mae_mw": [500.0, 700.0], "mape": [None, None]})
+    empty = pd.DataFrame(columns=["target", "forecaster", "mae_mw", "mape"])
+    solar = service.scorecard_entry("solar", err, empty, err_p, empty)
+    assert solar["ercot"] == 1000.0 and solar["potential"]["ercot"] == 600.0
+    load = service.scorecard_entry("load", err.assign(mape=[1.0, 2.0]), empty)
+    assert load["potential"] is None and load["ercot"] == 1.5

@@ -68,30 +68,43 @@ def status() -> dict:
     return service.status(queries.freshness(e), queries.open_gaps(e), datetime.now(UTC))
 
 
+Basis = Literal["output", "potential"]
+
+
 @app.get("/api/scorecard")
 @cached
 def scorecard(days: int = Query(30, ge=7, le=90)) -> dict:
     e, end = engine(), today()
     start = end - timedelta(days=days)
-    graded = queries.grades(e, start, end)
-    return {
-        "days": days,
-        "targets": [
-            service.scorecard_entry(t, queries.ercot_daily_error(e, t, start, end), graded)
-            for t in service.TARGETS
-        ],
-    }
+    graded, graded_p = queries.grades(e, start, end), queries.grades(e, start, end, "potential")
+
+    def entry(t: str) -> dict:
+        pot = t != "load"
+        return service.scorecard_entry(
+            t,
+            queries.ercot_daily_error(e, t, start, end),
+            graded,
+            queries.ercot_daily_error(e, t, start, end, "potential") if pot else None,
+            graded_p if pot else None,
+        )
+
+    return {"days": days, "targets": [entry(t) for t in service.TARGETS]}
 
 
 @app.get("/api/daily-error")
 @cached
-def daily_error(target: Target = "load", days: int = Query(90, ge=7, le=400)) -> dict:
+def daily_error(
+    target: Target = "load", days: int = Query(90, ge=7, le=400), basis: Basis = "output"
+) -> dict:
     e, end = engine(), today()
     start = end - timedelta(days=days)
+    b = "output" if target == "load" else basis
     rows = service.daily_error(
-        target, queries.ercot_daily_error(e, target, start, end), queries.grades(e, start, end)
+        target,
+        queries.ercot_daily_error(e, target, start, end, b),
+        queries.grades(e, start, end, b),
     )
-    return {"target": target, "unit": "%" if target == "load" else "MW", "rows": rows}
+    return {"target": target, "basis": b, "unit": "%" if target == "load" else "MW", "rows": rows}
 
 
 @app.get("/api/forecast")
@@ -138,11 +151,16 @@ def net_load(hours_back: int = Query(48, ge=12, le=168)) -> dict:
 
 @app.get("/api/ercot-errors")
 @cached
-def ercot_errors(target: Target = "solar", days: int = Query(30, ge=3, le=60)) -> dict:
+def ercot_errors(
+    target: Target = "solar", days: int = Query(30, ge=3, le=60), basis: Basis = "output"
+) -> dict:
     end = today()
     start = end - timedelta(days=days)
     df = queries.forecast_range(engine(), target, start, end)
-    return {"target": target, "days": days, **service.ercot_errors(df)}
+    b = "output" if target == "load" else basis
+    if b == "potential":
+        df = df.assign(actual=df["potential"])
+    return {"target": target, "days": days, "basis": b, **service.ercot_errors(df)}
 
 
 @app.get("/api/grid-conditions")

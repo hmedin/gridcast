@@ -13,15 +13,20 @@ export interface JobStatus {
 }
 export interface Status { jobs: JobStatus[]; open_gaps: number }
 
-export interface ScoreEntry {
-  target: Target
-  metric: 'MAPE' | 'MAE'
-  unit: '%' | 'MW'
+export type Basis = 'output' | 'potential'
+export const BASIS_LABEL: Record<Basis, string> = { output: 'Delivered output', potential: 'Could have produced' }
+export interface ScoreWindow {
   ercot: number | null
   ercot_days: number
   gridcast: number | null
   gridcast_days: number
   verdict: 'win' | 'lose' | null
+}
+export interface ScoreEntry extends ScoreWindow {
+  target: Target
+  metric: 'MAPE' | 'MAE'
+  unit: '%' | 'MW'
+  potential: ScoreWindow | null
 }
 export interface Scorecard { days: number; targets: ScoreEntry[] }
 
@@ -65,7 +70,7 @@ export interface Carbon {
 export interface ForecastRange {
   target: Target
   now: string
-  rows: { hour: string; actual: number | null; ercot: number | null; gridcast: number | null }[]
+  rows: { hour: string; actual: number | null; potential?: number | null; ercot: number | null; gridcast: number | null }[]
 }
 
 export interface HubPrice { code: string; name: string; price: number; change: number | null; at: string }
