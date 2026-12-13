@@ -86,3 +86,13 @@ updated at the end of each step so any session (local or cloud) can pick up.
 ## Working locally (Windows)
 - Set `PYTHONUTF8=1`, because the herbie library prints emoji the Windows console can't display.
 - `uv` is in `~/.local/bin`.
+
+## Queued: second weather sources (2026-12-13)
+Backtests running on the PC: ECMWF screen (`--ecmwf`), wind by region (`--wind-regions`),
+NBM grid (`--nbm-grid`). For any source that beats the current model:
+1. Store its 14 hourly summary drivers (the `g_`/`e_` aggregates) at download time,
+   with a version tag; the issue job refuses mixed versions.
+2. Backtest from the stored summaries; results must match the full-data run exactly.
+3. Add its daily fetch before 9:40 CT; dry-run the issue on the server and measure memory.
+4. Ask the owner before switching the live model to a new version.
+
