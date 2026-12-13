@@ -13,7 +13,7 @@ updated at the end of each step so any session (local or cloud) can pick up.
 | 5. Backfill history | done on the PC 2026-12-12: hourly load since 2022; ERCOT day-ahead snapshots, HRRR, prices and fuel mix for 2026-06-12 onward (fuel mix through 2026-11-30, ERCOT's yearly file updates ~monthly). Known source gap: no ERCOT hourly load for 2025-12-04. Option: extend HRRR another 6 months. |
 | 6. Model + backtest, one target at a time | **in progress**: features, baselines, LightGBM, walk-forward backtest built; first run behind ERCOT on all 3 (2-5 months of training). Re-run on 12 months next. |
 | 7. Issue + grade | todo |
-| 8. Dashboard behind nginx | done: React (web/) + FastAPI (api/) at https://gridcast.hmedin.dev since 2026-12-12; Streamlit retired (app/main.py kept for now). Fills in our model once steps 6-7 land. |
+| 8. Dashboard behind nginx | done: React (web/) + FastAPI (api/) at https://gridcast.hmedin.dev since 2026-12-12; Streamlit retired and removed. Fills in our model once steps 6-7 land. |
 
 ## Decisions already made
 - **Benchmark = ERCOT's day-ahead forecast.** That's ERCOT's newest posting before our issue time (10:00 CT on D-1):

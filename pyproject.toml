@@ -28,8 +28,6 @@ dependencies = [
     "apscheduler>=3.10,<4",  # the always-on worker's scheduler
     "python-dotenv>=1.0",
     # Dashboard
-    "streamlit>=1.36",
-    "plotly>=5.20",
     "openpyxl>=3.1", # reads ERCOT's yearly fuel-mix spreadsheet (history for the EV panel)
     "fastapi>=0.115",  # JSON API for the React dashboard (reuses app/queries.py)
     "uvicorn>=0.30",  # serves the API behind nginx

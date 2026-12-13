@@ -22,7 +22,8 @@ cleanest hours to charge an EV.
 - PostgreSQL (hosted) for all data
 - pandas, LightGBM, SQLAlchemy
 - Scheduler on an always-on host (cron or a small worker service)
-- Dashboard: Streamlit to start; may move to a web frontend later
+- Dashboard: React + TypeScript (Vite, Recharts) in web/, served by nginx;
+  JSON API with FastAPI in api/
 
 ## Commands
 - Install: `uv sync`
@@ -33,7 +34,9 @@ cleanest hours to charge an EV.
 - Grade past forecasts: `uv run python -m model.grade`
 - Train: `uv run python -m model.train --target load|solar|wind`
 - Backtest: `uv run python -m model.backtest --target load --start 2024-01-01`
-- Dashboard: `uv run streamlit run app/main.py`
+- API: `uv run uvicorn api.main:app --port 8000`
+- Dashboard (dev): `cd web && npm run dev` (proxies /api to :8000);
+  build: `npm run build`
 - Test: `uv run pytest`
 - Lint/format: `uv run ruff check . && uv run ruff format .`
 
@@ -49,7 +52,9 @@ cleanest hours to charge an EV.
 - pipeline/   ingestion jobs, cleaning, scheduling
 - model/      features, training, issuing, grading, backtesting
 - db/         SQLAlchemy models + Alembic migrations
-- app/        dashboard
+- app/        dashboard queries shared by the API (no UI code)
+- api/        FastAPI JSON API for the dashboard
+- web/        React dashboard
 - tests/      pytest tests, mirrors the folders above
 
 ## Forecasting rules (most important)

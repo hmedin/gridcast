@@ -1,6 +1,5 @@
-"""All dashboard data access. Kept free of Streamlit so a later FastAPI + React
-frontend can reuse it unchanged. Every function returns a DataFrame; times are UTC
-unless a column says otherwise.
+"""All dashboard data access, used by the FastAPI app in api/. Every function
+returns a DataFrame; times are UTC unless a column says otherwise.
 """
 
 from __future__ import annotations
