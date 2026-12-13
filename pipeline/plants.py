@@ -20,6 +20,8 @@ import pandas as pd
 import requests
 from sqlalchemy import Engine
 
+from pipeline.schema import require
+
 log = logging.getLogger("gridcast")
 
 BASE = "https://www.eia.gov"
@@ -80,11 +82,30 @@ def _sheet(xlsx: bytes, name: str) -> pd.DataFrame:
     return pd.read_excel(io.BytesIO(xlsx), name, header=header)
 
 
+PLANT_COLUMNS = (
+    "Plant ID",
+    "Generator ID",
+    "Plant Name",
+    "Balancing Authority Code",
+    "Energy Source Code",
+    "Nameplate Capacity (MW)",
+    "Latitude",
+    "Longitude",
+    "Operating Year",
+    "Operating Month",
+)
+
+
 def generator_rows(xlsx: bytes, source_file: str) -> list[dict]:
     """ERCOT (balancing authority ERCO) wind and solar generators, operating or retired."""
     rows: list[dict] = []
     for sheet, retired in (("Operating", False), ("Retired", True)):
         df = _sheet(xlsx, sheet)
+        require(
+            df.columns,
+            [*PLANT_COLUMNS, *(("Retirement Year", "Retirement Month") if retired else ())],
+            f"EIA-860M {sheet} sheet",
+        )
         df = df[(df["Balancing Authority Code"] == "ERCO") & df["Energy Source Code"].isin(SOURCES)]
         for row in df.to_dict("records"):
             online = _month(row.get("Operating Year"), row.get("Operating Month"))

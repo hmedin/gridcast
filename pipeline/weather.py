@@ -21,6 +21,7 @@ import pandas as pd
 import requests
 
 from pipeline.config import DATA_DIR, POINTS, UTC, Point, issue_time, operating_day_hours
+from pipeline.schema import require
 
 log = logging.getLogger("gridcast")
 Row = dict[str, Any]
@@ -135,6 +136,9 @@ def hrrr_rows_for_fxx(run_time: datetime, fxx: int, points: Sequence[Point] = PO
     ds = h.xarray(HRRR_SEARCH, remove_grib=True)
     datasets = ds if isinstance(ds, list) else [ds]
     f = _field_by_shortname(datasets)
+    require(f, ["u", "v", "2t", "2d", "tcc"], "HRRR fields")
+    if "dswrf" not in f and "sdswrf" not in f:
+        require(f, ["dswrf"], "HRRR fields")
 
     key = tuple(p.name for p in points)
     if key not in _INDEX_CACHE:
@@ -144,8 +148,6 @@ def hrrr_rows_for_fxx(run_time: datetime, fxx: int, points: Sequence[Point] = PO
     lons = np.array([p.lon for p in points])
 
     def at(name: str) -> np.ndarray:
-        if name not in f:
-            return np.full(len(points), np.nan)
         vals = f[name].values
         return np.array([vals[i] for i in idx], dtype=float)
 

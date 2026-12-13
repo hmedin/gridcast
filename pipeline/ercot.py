@@ -11,6 +11,8 @@ from typing import Any
 
 import pandas as pd
 
+from pipeline.schema import require
+
 Row = dict[str, Any]
 
 # Settlement points we keep: hubs and load zones only (never all nodes).
@@ -66,11 +68,11 @@ LOAD_ZONES = {
 
 
 def load_zone_rows(df: pd.DataFrame) -> list[Row]:
+    require(df.columns, ["Interval Start", *LOAD_ZONES], "ERCOT load by weather zone")
     starts = _utc(df["Interval Start"])
     return [
         {"interval_start": _ts(t), "zone": code, "load_mw": float(v)}
         for col, code in LOAD_ZONES.items()
-        if col in df
         for t, v in zip(starts, df[col], strict=True)
         if pd.notna(v)
     ]
@@ -164,6 +166,14 @@ def _num(v) -> float | None:
     return None if v is None or pd.isna(v) else float(v)
 
 
+CONDITION_FIELDS = (
+    "Current Frequency",
+    "Current System Inertia",
+    "Total System Capacity excluding Ancillary Services",
+    "Actual System Demand",
+)
+
+
 def grid_conditions_row(monitor: pd.DataFrame, conditions: pd.DataFrame) -> list[Row]:
     """One row from ERCOT's capacity monitor (PRC) and system conditions snapshots.
 
@@ -172,7 +182,10 @@ def grid_conditions_row(monitor: pd.DataFrame, conditions: pd.DataFrame) -> list
     if monitor.empty:
         return []
     m = monitor.iloc[-1]
+    require(m.index, ["Time", "PRC"], "ERCOT capacity monitor")
     c = conditions.iloc[-1] if len(conditions) else pd.Series(dtype=object)
+    if len(conditions):
+        require(c.index, CONDITION_FIELDS, "ERCOT system conditions")
     t = pd.Timestamp(m["Time"]).tz_convert("UTC").floor("5min")
     return [
         {

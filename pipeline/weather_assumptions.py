@@ -21,6 +21,7 @@ from sqlalchemy.engine import Engine
 from db.models import ErcotWeatherAssumption
 from db.upsert import dedupe, upsert
 from pipeline.config import CT
+from pipeline.schema import require
 
 log = logging.getLogger("gridcast")
 RTID = 12325
@@ -41,20 +42,19 @@ def parse_csv(text: str, published_at: datetime, doc_id: int) -> list[dict]:
     """Rows per (hour, zone). Hour ending HH:00 on DeliveryDate in Central time;
     DSTFlag Y marks the repeated (standard-time) hour on the fall-back day."""
     df = pd.read_csv(io.StringIO(text))
+    require(
+        df.columns, ["DeliveryDate", "HourEnding", "DSTFlag", *ZONES], "ERCOT weather assumptions"
+    )
     he = df["HourEnding"].str.slice(0, 2).astype(int)
     local = pd.to_datetime(df["DeliveryDate"], format="%m/%d/%Y") + pd.to_timedelta(
         he - 1, unit="h"
     )
-    is_dst = (
-        df.get("DSTFlag", pd.Series("N", index=df.index)).astype(str).str.upper() != "Y"
-    ).to_numpy()
+    is_dst = (df["DSTFlag"].astype(str).str.upper() != "Y").to_numpy()
     starts = local.dt.tz_localize(CT, ambiguous=is_dst, nonexistent="shift_forward").dt.tz_convert(
         "UTC"
     )
     rows = []
     for col, zone in ZONES.items():
-        if col not in df:
-            continue
         for t, v in zip(starts, df[col], strict=True):
             if pd.notna(v):
                 rows.append(

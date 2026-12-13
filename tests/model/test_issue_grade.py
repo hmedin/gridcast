@@ -104,3 +104,19 @@ def test_fingerprint_is_stable_and_changes_with_the_numbers():
         }
     )
     assert weather_runs(test) == "hrrr 2026-12-13T06Z; nbm 2026-12-13T12Z"
+
+
+def test_input_gaps_lists_inputs_empty_for_the_whole_day():
+    import numpy as np
+    import pandas as pd
+
+    from model.issue import input_gaps
+    from model.train import feature_columns
+
+    cols = ["hour", "doy_sin", "doy_cos", "ws_mean", "ws3_mean", "e_ws_cap", "y_lag48", "y_lag168"]
+    test = pd.DataFrame(1.0, index=range(24), columns=cols)
+    assert set(feature_columns("wind", cols)) <= set(cols)
+    assert input_gaps(test, "wind") == []
+    test["e_ws_cap"] = np.nan
+    test.loc[3, "y_lag48"] = np.nan  # one missing hour is not a gap
+    assert input_gaps(test, "wind") == ["e_ws_cap"]

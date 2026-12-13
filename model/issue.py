@@ -25,7 +25,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import Engine, insert, select, text
 
-from db.models import ErcotForecastSnapshot, Forecast
+from db.models import ErcotForecastSnapshot, Forecast, JobGap
 from db.session import get_engine
 from model import baselines, features, train
 from model.data import load_history
@@ -117,8 +117,19 @@ def check_can_issue(day: date, now: datetime, already: bool) -> None:
         raise Refused(f"{day}: issue time {issue_time(day):%Y-%m-%d %H:%M %Z} has passed")
 
 
-def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
-    """Rows for ``day``: gridcast (with 80% range) and baseline. Empty if no weather."""
+def input_gaps(test: pd.DataFrame, target: str) -> list[str]:
+    """Model inputs with no value in any hour of the day being issued. LightGBM
+    still predicts (it treats them as missing), so this is recorded, not fatal."""
+    cols = train.feature_columns(target, list(test.columns))
+    return [c for c in cols if c not in test or test[c].isna().all()]
+
+
+def forecast_rows(
+    h, target: str, day: date, issued_at: datetime, notes: list[str] | None = None
+) -> list[dict]:
+    """Rows for ``day``: gridcast (with 80% range) and baseline. Empty if no weather.
+    Problems with the inputs are appended to ``notes``."""
+    notes = notes if notes is not None else []
     drivers = baselines.DRIVERS[target]
     days = [
         day - train.TRAIN_WINDOW + timedelta(days=k) for k in range(train.TRAIN_WINDOW.days + 1)
@@ -128,6 +139,8 @@ def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
     tr = df[(df["day"] <= day - timedelta(days=2)) & (df["day"] >= day - train.TRAIN_WINDOW)]
     if test.empty or tr["day"].nunique() < 60:
         return []
+    if gaps := input_gaps(test, target):
+        notes.append(f"{target}: no data for {', '.join(gaps)}")
     model, b, rng = train.fit(tr, target), baselines.fit(tr, target), train.fit_range(tr, target)
     pred = train.predict(model, test, target)
     if target == "wind" and features.USE_WIND_REGIONS:  # sum of regional models
@@ -137,7 +150,7 @@ def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
         if rpred.notna().all():
             pred = rpred
         else:
-            log.warning("%s wind: regional models incomplete, using the statewide model", day)
+            notes.append("wind: regional models incomplete, used the statewide model")
     lo, hi = train.predict_range(rng, test, target)
     base = train.to_mw(baselines.predict(test, target, b), test, target)
     wx = weather_runs(test)
@@ -193,12 +206,14 @@ def issue(
     if not dry_run:
         check_can_issue(day, now, already)
     h = load_history(engine, day - train.TRAIN_WINDOW - timedelta(days=8), day + timedelta(days=1))
-    rows, missing = [], []
+    rows, missing, notes = [], [], []
     for target in TARGETS:
-        r = forecast_rows(h, target, day, now)
+        r = forecast_rows(h, target, day, now, notes)
         (rows.extend(r) if r else missing.append(target))
     hours = len(operating_day_hours(day))
     log.info("issue %s: %d rows (%d hours), missing: %s", day, len(rows), hours, missing or "none")
+    for n in notes:
+        log.warning("issue %s inputs: %s", day, n)
     if dry_run:
         print(
             pd.DataFrame(rows)
@@ -212,6 +227,22 @@ def issue(
     if rows:
         with engine.begin() as conn:  # one transaction; the unique key rejects a second issue
             conn.execute(insert(Forecast), rows)
+    if notes:  # shown with the other data gaps on the status page
+        span = operating_day_hours(day)
+        with engine.begin() as conn:
+            conn.execute(
+                insert(JobGap),
+                [
+                    {
+                        "job": "issue",
+                        "dataset": "model inputs",
+                        "range_start": span[0].to_pydatetime(),
+                        "range_end": span[-1].to_pydatetime(),
+                        "error": f"{day} {n}"[:2000],
+                    }
+                    for n in notes
+                ],
+            )
     if missing:
         raise RuntimeError(
             f"{day}: no forecast for {', '.join(missing)} (weather or history missing)"

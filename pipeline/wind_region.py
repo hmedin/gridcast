@@ -22,6 +22,7 @@ from db.session import get_engine
 from db.upsert import dedupe, upsert
 from pipeline.config import operating_day_hours
 from pipeline.jobs import setup_logging, with_retries
+from pipeline.schema import require
 
 log = logging.getLogger("gridcast")
 REGIONS = ("PANHANDLE", "COASTAL", "SOUTH", "WEST", "NORTH")
@@ -33,15 +34,16 @@ def region_rows(df: pd.DataFrame, day: date | None) -> list[dict]:
     hours = set(operating_day_hours(day)) if day is not None else None
     starts = pd.to_datetime(df["Interval Start"], utc=True)
     rows = []
+    # regional capacity is only published as "COP HSL <region>" (plant operating
+    # plans); there is no plain "HSL <region>" column, in old postings or new
+    require(
+        df.columns,
+        ["Interval Start", *(f"{k} {r}" for r in REGIONS for k in ("GEN", "COP HSL"))],
+        "ERCOT wind by region (NP4-742-CD)",
+    )
     for region in REGIONS:
-        gen = f"GEN {region}"
-        # the regional columns are "COP HSL <region>" (plant operating plans); no plain HSL
-        hsl = next((c for c in (f"HSL {region}", f"COP HSL {region}") if c in df), "")
-        if gen not in df:
-            continue
-        for t, g, h in zip(
-            starts, df[gen], df.get(hsl, pd.Series(index=df.index, dtype=float)), strict=True
-        ):
+        gen, hsl = f"GEN {region}", f"COP HSL {region}"
+        for t, g, h in zip(starts, df[gen], df[hsl], strict=True):
             if (hours is None or t in hours) and pd.notna(g):
                 rows.append(
                     {
@@ -54,9 +56,11 @@ def region_rows(df: pd.DataFrame, day: date | None) -> list[dict]:
     return rows
 
 
-def backfill(engine, start: date, end: date) -> None:
+def backfill(engine, start: date, end: date, need_hsl: bool = False) -> None:
+    """Fetch missing days; with ``need_hsl`` also days stored without regional HSL."""
     from pipeline.ercot_history import api_client
 
+    col = "hsl_mw" if need_hsl else "*"
     with engine.connect() as conn:
         have = {
             r[0]
@@ -64,7 +68,7 @@ def backfill(engine, start: date, end: date) -> None:
                 text(
                     "SELECT (interval_start AT TIME ZONE 'America/Chicago')::date d "
                     "FROM ercot_wind_region "
-                    "GROUP BY 1 HAVING count(*) >= 5 * 24"
+                    f"GROUP BY 1 HAVING count({col}) >= 5 * 24"
                 )
             )
         }
@@ -121,9 +125,10 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--start", type=date.fromisoformat, required=True)
     p.add_argument("--end", type=date.fromisoformat, required=True)
+    p.add_argument("--need-hsl", action="store_true", help="refetch days stored without HSL")
     a = p.parse_args()
     setup_logging()
-    backfill(get_engine(), a.start, a.end)
+    backfill(get_engine(), a.start, a.end, a.need_hsl)
 
 
 if __name__ == "__main__":
