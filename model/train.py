@@ -49,12 +49,13 @@ TRAIN_WINDOW = timedelta(days=365)
 # v4: solar only (wind's full-year gain didn't hold on the 2025-11/12 holdout).
 BALANCE_TARGETS: set[str] = {"solar"}
 # Load as the average of the plain model and a ridge + LightGBM-residual hybrid with
-# a time trend (model.load_hybrid). Backtest switch --load-hybrid.
-LOAD_HYBRID = False
+# a time trend (model.load_hybrid). v5. Backtest switches --load-hybrid / --no-load-hybrid.
+LOAD_HYBRID = True
 BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
-# v4: grid-balance features for solar (2026-12-13); v3: ECMWF wind + regional wind
+# v5: load blend with a ridge+trend hybrid (2026-12-13); v4: grid-balance features for
+# solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v4"
+VERSION = "lgbm-v5"
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:

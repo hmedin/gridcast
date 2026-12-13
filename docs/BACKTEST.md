@@ -185,3 +185,23 @@ hold on the holdout (Nov-Dec has little curtailment, where balance helps most), 
 wind stays as v3. Holdout scores for context: solar 738 vs ERCOT 661 delivered,
 884 vs 578 potential; wind 1,953 vs 1,677 delivered, 2,452 vs 1,688 potential.
 Backtest numbers are optimistic (choices tuned on 2026).
+
+
+## Load blend with a ridge + trend hybrid: lgbm-v5 (2026-12-13)
+
+From the model-research agent: trees can't predict above their training range, so
+a growing grid's peaks came out low. Load is now the average of the plain LightGBM
+model and a hybrid (numpy ridge on temperature splines by time of day, day type,
+daily mean temperature, humid heat, season and a linear time trend, with LightGBM
+on its residuals). Temperatures are clipped to the training range.
+
+| Load | v4 (plain) | v5 (blend) | ERCOT |
+|---|---|---|---|
+| Full year 2026, MAPE | 2.38% | **1.99%** (-234 MW; -300 to -169) | 1.78% |
+| Full year, 30-day windows won | 7/326 | 46/326 | |
+| Frozen holdout 2025-11/12, MAPE | 2.87% | **2.29%** (-311 MW; -431 to -182) | 2.36% |
+| Holdout, 30-day windows won | 4/42 | 37/42 | |
+
+Bias -359 MW (was about -800); still lowest on the highest-load hours (1,523 vs
+ERCOT 1,272 MW MAE). 80% range coverage 81.8% (holdout 83.3%). Backtest numbers are
+optimistic; the holdout is the first clean check, and the live record is the test.

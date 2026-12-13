@@ -79,3 +79,7 @@ def test_fit_returns_the_blend_only_when_switched_on():
         assert len(train.predict(m, df.head(24), "load")) == 24
     finally:
         train.LOAD_HYBRID = saved
+
+
+def test_v5_uses_the_load_blend():
+    assert train.LOAD_HYBRID and train.VERSION == "lgbm-v5"

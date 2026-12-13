@@ -200,6 +200,7 @@ def main() -> None:
     )
     p.add_argument("--no-balance", action="store_true", help="drop the balance features (as v3)")
     p.add_argument("--load-hybrid", action="store_true", help="load: blend with ridge+trend hybrid")
+    p.add_argument("--no-load-hybrid", action="store_true", help="load: plain model (as v4)")
     p.add_argument("--no-ecmwf", action="store_true", help="drop ECMWF wind (as lgbm-v2)")
     p.add_argument(
         "--no-wind-regions", action="store_true", help="statewide wind model (as lgbm-v2)"
@@ -245,6 +246,8 @@ def main() -> None:
         train.BALANCE_TARGETS = train.BALANCE_TARGETS | {a.target}
     if a.load_hybrid:
         train.LOAD_HYBRID = True
+    if a.no_load_hybrid:
+        train.LOAD_HYBRID = False
     if a.no_balance:
         train.BALANCE_TARGETS = train.BALANCE_TARGETS - {a.target}
     if a.bias_correct:
