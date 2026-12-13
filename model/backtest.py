@@ -1,0 +1,111 @@
+"""Walk-forward backtest: ours vs ERCOT day-ahead vs the baseline, same hours.
+
+    uv run python -m model.backtest --target load --start 2026-08-01
+
+For each test day D the model is trained only on days whose actuals were complete
+at D's issue time (D-2 and earlier), retrained every ``--retrain-days``. ERCOT's
+number is its day-ahead snapshot (newest posting before our issue time).
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import date, datetime, timedelta
+
+import numpy as np
+import pandas as pd
+
+from model import baselines, features, train
+from model.metrics import mae, mape
+from pipeline.config import CT, DATA_DIR
+
+MIN_TRAIN_DAYS = 60
+
+
+def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.DataFrame:
+    """Hourly results for ``test_days``: actual, gridcast, ercot, baseline, cap."""
+    drivers = baselines.DRIVERS[target]
+    first_train = test_days[0] - train.TRAIN_WINDOW
+    all_days = [
+        first_train + timedelta(days=k) for k in range((test_days[-1] - first_train).days + 1)
+    ]
+    df = train.with_target(features.build(h, target, all_days, drivers), target)
+    ercot = h.ercot[h.ercot["target"] == target].set_index("interval_start")["mw"]
+    out, model, b, trained_for = [], None, None, None
+    for d in test_days:
+        test = df[df["day"] == d]
+        if test.empty:
+            continue
+        if model is None or (d - trained_for).days >= retrain_days:
+            tr = df[(df["day"] <= d - timedelta(days=2)) & (df["day"] >= d - train.TRAIN_WINDOW)]
+            if tr["day"].nunique() < MIN_TRAIN_DAYS:
+                continue
+            model, b, trained_for = train.fit(tr, target), baselines.fit(tr, target), d
+        res = pd.DataFrame(index=test.index)
+        res["day"] = d
+        res["actual"] = test["y"]
+        res["gridcast"] = train.predict(model, test, target)
+        res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
+        res["ercot"] = ercot.reindex(test.index)
+        res["cap"] = test["cap"]
+        out.append(res)
+    return pd.concat(out) if out else pd.DataFrame()
+
+
+def summary(res: pd.DataFrame, target: str) -> pd.DataFrame:
+    """One row per forecaster, scored on hours where all three and the actual exist."""
+    common = res.dropna(subset=["actual", "gridcast", "ercot", "baseline"])
+    rows = []
+    for who in ("gridcast", "ercot", "baseline"):
+        r = {"forecaster": who, "MAE_MW": mae(common["actual"], common[who])}
+        if target == "load":
+            r["MAPE_%"] = mape(common["actual"], common[who])
+        else:
+            r["nMAE_%"] = 100 * r["MAE_MW"] / common["cap"].mean()
+        rows.append(r)
+    daily = common.groupby("day").apply(
+        lambda g: pd.Series(
+            {w: np.mean(np.abs(g[w] - g["actual"])) for w in ("gridcast", "ercot")}
+        ),
+        include_groups=False,
+    )
+    s = pd.DataFrame(rows).set_index("forecaster")
+    s.attrs["days"] = len(daily)
+    s.attrs["hours"] = len(common)
+    s.attrs["days_beating_ercot"] = int((daily["gridcast"] <= daily["ercot"]).sum())
+    roll = daily.rolling(30).mean().dropna()
+    s.attrs["rolling30_windows_won"] = (
+        f"{int((roll['gridcast'] <= roll['ercot']).sum())}/{len(roll)}" if len(roll) else "n/a"
+    )
+    return s
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--target", choices=["load", "solar", "wind"], required=True)
+    p.add_argument("--start", type=date.fromisoformat, required=True)
+    p.add_argument("--end", type=date.fromisoformat, help="exclusive; default 2 days ago")
+    p.add_argument("--retrain-days", type=int, default=7)
+    a = p.parse_args()
+
+    from db.session import get_engine
+    from model.data import load_history
+
+    end = a.end or datetime.now(CT).date() - timedelta(days=1)
+    test_days = [a.start + timedelta(days=k) for k in range((end - a.start).days)]
+    h = load_history(get_engine(), a.start - train.TRAIN_WINDOW, end)
+    res = run(h, a.target, test_days, a.retrain_days)
+    if res.empty:
+        print("no testable days (need weather, actuals and 60 training days)")
+        return
+    s = summary(res, a.target)
+    DATA_DIR.mkdir(exist_ok=True)
+    res.to_csv(DATA_DIR / f"backtest_{a.target}.csv")
+    print(f"\n{a.target}: {s.attrs['days']} days, {s.attrs['hours']} hours scored")
+    print(s.round(2).to_string())
+    print(f"days gridcast <= ERCOT: {s.attrs['days_beating_ercot']}/{s.attrs['days']}")
+    print(f"rolling 30-day windows won: {s.attrs['rolling30_windows_won']}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,114 @@
+"""History the model needs, loaded once from Postgres. Everything is UTC."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+import pandas as pd
+from sqlalchemy import Engine, text
+
+from pipeline.config import issue_time, operating_day_hours
+from pipeline.weather import HRRR_AVAILABLE_AFTER
+
+WEATHER_VARS = ("temp_c", "dewpoint_c", "wind_speed_80m", "wind_dir_80m", "ghi_wm2", "cloud_pct")
+WARMUP_DAYS = 40  # lags look back 7 days, solar/wind capacity 30 days
+
+
+@dataclass
+class History:
+    load: pd.Series  # hourly actual system load (MW), UTC hour start
+    renew: dict[str, pd.DataFrame]  # target -> actual_mw, hsl_mw by UTC hour
+    weather: pd.DataFrame  # HRRR rows: run_time, point, valid_time, WEATHER_VARS
+    ercot: pd.DataFrame  # ERCOT day-ahead snapshots: operating_day, target, interval_start, mw
+
+
+def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
+    with engine.connect() as conn:
+        return pd.read_sql(text(sql), conn, params=params)
+
+
+def _utc(df: pd.DataFrame, *cols: str) -> pd.DataFrame:
+    for c in cols:
+        df[c] = pd.to_datetime(df[c], utc=True)
+    return df
+
+
+def load_history(engine: Engine, start: date, end: date) -> History:
+    """Everything needed to build features for operating days [start, end)."""
+    a = operating_day_hours(start - timedelta(days=WARMUP_DAYS))[0]
+    b = operating_day_hours(end)[0]
+    load = _utc(
+        _q(
+            engine,
+            "SELECT interval_start, load_mw FROM ercot_load "
+            "WHERE resolution_min = 60 AND interval_start >= :a AND interval_start < :b",
+            a=a,
+            b=b,
+        ),
+        "interval_start",
+    )
+    renew_df = _utc(
+        _q(
+            engine,
+            "SELECT target, interval_start, actual_mw, hsl_mw FROM ercot_renewables "
+            "WHERE interval_start >= :a AND interval_start < :b",
+            a=a,
+            b=b,
+        ),
+        "interval_start",
+    )
+    weather = _utc(
+        _q(
+            engine,
+            f"SELECT run_time, point, valid_time, {', '.join(WEATHER_VARS)} "
+            "FROM weather_forecast WHERE source = 'hrrr' "
+            "AND valid_time >= :a AND valid_time < :b",
+            a=a,
+            b=b,
+        ),
+        "run_time",
+        "valid_time",
+    )
+    ercot = _utc(
+        _q(
+            engine,
+            "SELECT operating_day, target, interval_start, forecast_mw AS mw "
+            "FROM ercot_forecast_snapshot WHERE operating_day >= :s AND operating_day < :e",
+            s=start,
+            e=end,
+        ),
+        "interval_start",
+    )
+    return History(
+        load=load.set_index("interval_start")["load_mw"].sort_index(),
+        renew={
+            t: g.set_index("interval_start")[["actual_mw", "hsl_mw"]].sort_index()
+            for t, g in renew_df.groupby("target")
+        },
+        weather=weather,
+        ercot=ercot,
+    )
+
+
+def weather_for_day(weather: pd.DataFrame, day: date) -> tuple[pd.Timestamp, pd.DataFrame] | None:
+    """The HRRR run a live forecast for ``day`` could have used, pivoted to
+    index = UTC hour, columns = (variable, point).
+
+    That is the newest run posted before issue time (run time + 2h30) that covers
+    every hour of the day. None if no such run is stored.
+    """
+    hours = operating_day_hours(day)
+    cutoff = pd.Timestamp(issue_time(day)) - HRRR_AVAILABLE_AFTER
+    w = weather[(weather["run_time"] <= cutoff) & weather["valid_time"].isin(hours)]
+    if w.empty:
+        return None
+    coverage = w.groupby("run_time")["valid_time"].nunique()
+    full = coverage[coverage == len(hours)]
+    if full.empty:
+        return None
+    run = full.index.max()
+    piv = w[w["run_time"] == run].pivot_table(
+        index="valid_time", columns="point", values=list(WEATHER_VARS)
+    )
+    return run, piv.reindex(hours)
