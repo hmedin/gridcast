@@ -51,6 +51,7 @@ def region_columns(f: pd.DataFrame, region: str) -> list[str]:
     own = [c for c in (f"ws_cap_{region}", f"ws3_cap_{region}") if c in f]
     shared = [c for c in f.columns if c.startswith(("ws_", "wd_"))] + ["ws3_mean"]
     shared += [c for c in ("ws3_cap",) if c in f]
+    shared += [c for c in f.columns if c.startswith(("g_ws", "g_wd", "e_ws", "e_wd"))]
     return ["hour", "doy_sin", "doy_cos", *own, *dict.fromkeys(shared), "y_lag48", "y_lag168"]
 
 

@@ -404,3 +404,23 @@ def test_region_frame_scales_by_recent_actual_when_hsl_is_missing():
     state = pd.DataFrame({"day": day}, index=hours)
     f = region_frame(state, wr, "WEST")
     assert f["rcap"].iloc[0] == pytest.approx(500.0)  # not the hours after issue time
+
+
+def test_region_columns_include_second_source_wind():
+    from model.wind_regions import region_columns
+
+    f = pd.DataFrame(
+        columns=[
+            "hour",
+            "ws_cap_WEST",
+            "ws_mean",
+            "e_ws_cap",
+            "e_wd_sin_cap",
+            "g_t_w",
+            "ws3_mean",
+            "y_lag48",
+            "y_lag168",
+        ]
+    )
+    cols = region_columns(f, "WEST")
+    assert "e_ws_cap" in cols and "e_wd_sin_cap" in cols and "g_t_w" not in cols
