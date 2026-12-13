@@ -79,7 +79,7 @@ updated at the end of each step so any session (local or cloud) can pick up.
 - Scorecard, daily and rolling 30-day, per target
 - Hourly chart: our forecast vs actual vs ERCOT's forecast
 - Curtailment estimate (HSL minus actual)
-- Negative-price hours, real-time and day-ahead
+- Prices: day-ahead vs real-time (negative-hours panel removed by request)
 - Cleanest hours to charge an EV, with the emission factors documented
 - Warning when data is stale, from `job_run`
 

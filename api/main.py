@@ -250,14 +250,6 @@ def price_locations() -> dict:
     return service.price_locations(queries.price_locations(engine()))
 
 
-@app.get("/api/prices/negative")
-@cached
-def negative_prices(location: str = "HB_HUBAVG", days: int = Query(30, ge=7, le=400)) -> dict:
-    if location not in queries.price_locations(engine()):
-        raise HTTPException(404, "unknown location")
-    return service.negative_prices(queries.negative_price_hours(engine(), location, days))
-
-
 @app.get("/api/prices/trace")
 @cached
 def price_trace(location: str = "HB_HUBAVG", hours: int = Query(36, ge=6, le=96)) -> dict:

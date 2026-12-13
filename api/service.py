@@ -161,22 +161,6 @@ def price_locations(codes: list[str]) -> dict:
     }
 
 
-def negative_prices(neg: pd.DataFrame) -> dict:
-    out = {}
-    for market in ("RT", "DA"):
-        d = neg[neg["market"] == market]
-        out[market] = (
-            None
-            if d.empty
-            else {
-                "hours": clean(d["negative_hours"].sum()),
-                "min_price": clean(d["min_price"].min()),
-                "series": records(d[["day", "negative_hours", "min_price"]]),
-            }
-        )
-    return out
-
-
 def carbon(ci: pd.DataFrame, n_best: int = 3) -> dict:
     """Hourly intensity for a day, with the cleanest ``n_best``-hour window marked."""
     if ci.empty:

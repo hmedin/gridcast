@@ -12,8 +12,8 @@ Lock each forecast in, then grade it against what actually happened and
 against ERCOT's own forecasts for the same targets. Success = matching
 or beating ERCOT's error over a rolling 30-day window.
 
-The dashboard also tracks curtailment, negative prices, and the
-cleanest hours to charge an EV.
+The dashboard also tracks curtailment, prices, and the cleanest hours
+to charge an EV.
 
 ## Stack
 - Python 3.12, managed with uv
@@ -74,7 +74,7 @@ cleanest hours to charge an EV.
 - Scorecard: our error vs ERCOT's, per target, daily and rolling 30-day
 - Forecast vs actual vs ERCOT forecast, hourly chart
 - Curtailment of solar and wind over time
-- Negative price hours (real-time and day-ahead)
+- Prices: day-ahead vs real-time
 - Cleanest hours to charge an EV: rank hours by carbon intensity
   estimated from the fuel mix (document the emission factors used)
 

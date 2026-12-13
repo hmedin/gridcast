@@ -192,26 +192,6 @@ def price_locations(engine: Engine) -> list[str]:
     return _df(engine, "SELECT DISTINCT location FROM ercot_spp ORDER BY 1")["location"].tolist()
 
 
-def negative_price_hours(engine: Engine, location: str, days: int = 30) -> pd.DataFrame:
-    """Hours per day with negative prices: real-time (15-min intervals / 4) and day-ahead."""
-    return _df(
-        engine,
-        """
-        SELECT market,
-               (interval_start AT TIME ZONE 'America/Chicago')::date AS day,
-               sum(CASE WHEN price < 0 THEN interval_min ELSE 0 END) / 60.0 AS negative_hours,
-               sum(interval_min) / 60.0 AS covered_hours,
-               min(price) AS min_price
-        FROM ercot_spp
-        WHERE location = :loc AND interval_start > now() - make_interval(days => :d)
-        GROUP BY 1, 2
-        ORDER BY 2
-        """,
-        loc=location,
-        d=days,
-    )
-
-
 def carbon_by_hour(engine: Engine, day: date) -> pd.DataFrame:
     """Estimated hourly carbon intensity for one local day, from the 5-minute fuel mix."""
     hours = operating_day_hours(day)

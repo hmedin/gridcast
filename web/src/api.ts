@@ -57,8 +57,6 @@ export interface NegativeMarket {
   min_price: number
   series: { day: string; negative_hours: number; min_price: number }[]
 }
-export type NegativePrices = Record<'RT' | 'DA', NegativeMarket | null>
-
 export interface CarbonHour { hour: string; label: string; kg_per_mwh: number; cleanest: boolean }
 export interface Carbon {
   day: string
