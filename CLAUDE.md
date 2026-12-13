@@ -39,6 +39,9 @@ to charge an EV.
   build: `npm run build`
 - Test: `uv run pytest`
 - Lint/format: `uv run ruff check . && uv run ruff format .`
+- Before every commit/push: `uv run ruff format --check .` and `uv run ruff check .`
+  on the WHOLE repo (migrations included), as CI does. The pre-commit hook in
+  .githooks/ runs both; enable it per clone with `git config core.hooksPath .githooks`.
 
 ## Jobs
 - Every 5 min: pull latest ERCOT load, fuel mix, prices, curtailment;
