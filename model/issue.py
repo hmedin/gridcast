@@ -130,6 +130,14 @@ def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
         return []
     model, b, rng = train.fit(tr, target), baselines.fit(tr, target), train.fit_range(tr, target)
     pred = train.predict(model, test, target)
+    if target == "wind" and features.USE_WIND_REGIONS:  # sum of regional models
+        from model import wind_regions
+
+        rpred = wind_regions.predict(wind_regions.fit(tr, h.wind_region), test, h.wind_region)
+        if rpred.notna().all():
+            pred = rpred
+        else:
+            log.warning("%s wind: regional models incomplete, using the statewide model", day)
     lo, hi = train.predict_range(rng, test, target)
     base = train.to_mw(baselines.predict(test, target, b), test, target)
     wx = weather_runs(test)

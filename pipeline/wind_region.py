@@ -27,9 +27,10 @@ log = logging.getLogger("gridcast")
 REGIONS = ("PANHANDLE", "COASTAL", "SOUTH", "WEST", "NORTH")
 
 
-def region_rows(df: pd.DataFrame, day: date) -> list[dict]:
-    """Rows for ``day``'s hours: actual output (GEN) and HSL per region."""
-    hours = set(operating_day_hours(day))
+def region_rows(df: pd.DataFrame, day: date | None) -> list[dict]:
+    """Rows for ``day``'s hours (every hour with an actual if ``day`` is None):
+    actual output (GEN) and HSL per region."""
+    hours = set(operating_day_hours(day)) if day is not None else None
     starts = pd.to_datetime(df["Interval Start"], utc=True)
     rows = []
     for region in REGIONS:
@@ -41,7 +42,7 @@ def region_rows(df: pd.DataFrame, day: date) -> list[dict]:
         for t, g, h in zip(
             starts, df[gen], df.get(hsl, pd.Series(index=df.index, dtype=float)), strict=True
         ):
-            if t in hours and pd.notna(g):
+            if (hours is None or t in hours) and pd.notna(g):
                 rows.append(
                     {
                         "interval_start": t.to_pydatetime(),
@@ -92,6 +93,28 @@ def backfill(engine, start: date, end: date) -> None:
         if i % 30 == 0 or not rows:
             log.info("wind_region %s: %d rows (%d/%d)", d, len(rows), i, len(days))
         time.sleep(1.0)  # stay under the API's rate limit
+
+
+def run_live(engine) -> None:
+    """Store the hourly actuals in ERCOT's newest regional posting (it repeats the
+    last two days). Idempotent; scheduled hourly."""
+    from pipeline.ercot_history import api_client
+    from pipeline.jobs import job_run, run_step
+
+    def step() -> int:
+        now = pd.Timestamp.now(tz="US/Central")
+        df = api_client().get_wind_actual_and_forecast_by_geographical_region_hourly(
+            now - pd.Timedelta(hours=2), end=now
+        )
+        if df.empty:
+            raise RuntimeError("no regional wind posting in the last 2 hours")
+        latest = df[df["Publish Time"] == df["Publish Time"].max()]
+        rows = dedupe(region_rows(latest, None), ["interval_start", "region"])
+        with engine.begin() as conn:
+            return upsert(conn, ErcotWindRegion, rows)
+
+    with job_run(engine, "wind_region") as problems:
+        run_step(engine, "wind_region", "regional wind", problems, step)
 
 
 def main() -> None:

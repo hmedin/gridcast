@@ -17,6 +17,7 @@ from pipeline.config import issue_time
 
 REGIONS = ("PANHANDLE", "COASTAL", "SOUTH", "WEST", "NORTH")
 CAPACITY_WINDOW = timedelta(days=30)
+USE_REGION_HSL = False
 
 
 def region_capacity(hsl: pd.Series, day) -> float | None:
@@ -34,9 +35,10 @@ def region_frame(state: pd.DataFrame, wr: pd.DataFrame, region: str) -> pd.DataF
     )
     y = g["actual_mw"] if "actual_mw" in g else pd.Series(dtype=float)
     hsl = g["hsl_mw"] if "hsl_mw" in g else pd.Series(dtype=float)
-    # capacity scale: HSL when stored, else the region's highest actual output in the
-    # same 30-day window before issue time (both known at issue time)
-    scale = hsl if hsl.notna().any() else y
+    # capacity scale: the region's highest actual output in the 30 days before issue
+    # time. Regional HSL (COP HSL) is stored only from 2026-12-13, so using it would put
+    # older days on a different scale; switch once the history has it.
+    scale = hsl if USE_REGION_HSL else y
     caps = {d: region_capacity(scale, d) for d in f["day"].unique()}
     f["rcap"] = f["day"].map(caps).astype(float)
     idx = f.index

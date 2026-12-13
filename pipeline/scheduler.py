@@ -42,7 +42,7 @@ def build_scheduler() -> BlockingScheduler:
     # Lock tomorrow's forecast before 10:00 CT (three tries; a done day is skipped),
     # snapshot ERCOT's day-ahead forecast just after 10:00, grade hourly.
     from model import grade, issue
-    from pipeline import nbm
+    from pipeline import ecmwf, nbm, wind_region
 
     for hour, minute in ((8, 15), (9, 20)):
         sched.add_job(
@@ -51,6 +51,21 @@ def build_scheduler() -> BlockingScheduler:
             id=f"nbm_{hour}{minute:02d}",
             misfire_grace_time=600,
         )
+    # ECMWF 00Z run (posted ~1:30 AM CT): wind input for models that use it.
+    for hour, minute in ((4, 30), (8, 30), (9, 25)):
+        sched.add_job(
+            lambda: ecmwf.run_live(engine),
+            CronTrigger(hour=hour, minute=minute, timezone=CT),
+            id=f"ecmwf_{hour}{minute:02d}",
+            misfire_grace_time=600,
+        )
+    # ERCOT regional wind actuals (NP4-742): lags and capacity for regional models.
+    sched.add_job(
+        lambda: wind_region.run_live(engine),
+        CronTrigger(minute=25, timezone=CT),
+        id="wind_region_hourly",
+        misfire_grace_time=900,
+    )
     for minute in (40, 47, 54):
         sched.add_job(
             lambda: issue.run_job(engine),

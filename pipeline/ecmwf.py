@@ -165,6 +165,25 @@ def backfill(engine, start: date, end: date, parallel: int = 4) -> None:
             log.info("ecmwf %s: %d rows (%d/%d)", d, len(rows), i, len(todo))
 
 
+def run_live(engine) -> None:
+    """Store tomorrow's ECMWF run (00Z on D-1, posted ~1:30 AM CT) for the issue job.
+    Idempotent; scheduled a few times before the 9:40 issue."""
+    from pipeline.config import CT
+    from pipeline.jobs import job_run, run_step
+
+    day = datetime.now(UTC).astimezone(CT).date() + timedelta(days=1)
+
+    def step() -> int:
+        rows = dedupe(fetch_day(day), ["source", "run_time", "point", "valid_time"])
+        if not rows:
+            raise RuntimeError(f"no ECMWF run for {day} posted yet")
+        with engine.begin() as conn:
+            return upsert(conn, WeatherForecast, rows)
+
+    with job_run(engine, "ecmwf") as problems:
+        run_step(engine, "ecmwf", f"ecmwf {day}", problems, step)
+
+
 def main() -> None:
     from db.session import get_engine
 
