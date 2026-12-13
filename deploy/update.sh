@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull the latest code on the server, install, migrate and restart.
+# Pull the latest code on the server, install, migrate, rebuild the web app and restart.
 #
 #   sudo bash /opt/gridcast/app/deploy/update.sh
 set -euo pipefail
@@ -16,10 +16,20 @@ APP=/opt/gridcast/app
 sudo -u gridcast -H bash -c "export PATH=\$HOME/.local/bin:\$PATH && cd $APP && git pull --ff-only && uv sync --frozen --no-dev"
 run_as_service uv run --frozen --no-dev alembic upgrade head
 install -m 644 "$APP/deploy/gridcast-worker.service" /etc/systemd/system/gridcast-worker.service
-if [ -f /etc/systemd/system/gridcast-app.service ]; then
-    install -m 644 "$APP/deploy/gridcast-app.service" /etc/systemd/system/gridcast-app.service
+
+web=false
+if systemctl is-enabled --quiet gridcast-api 2>/dev/null; then
+    web=true
+    install -m 644 "$APP/deploy/gridcast-api.service" /etc/systemd/system/gridcast-api.service
+    bash "$APP/deploy/build-web.sh"
+    install -m 644 "$APP/deploy/nginx-gridcast.conf" /etc/nginx/sites-available/gridcast
+    nginx -t
 fi
+
 systemctl daemon-reload
 systemctl restart gridcast-worker
-systemctl is-enabled --quiet gridcast-app 2>/dev/null && systemctl restart gridcast-app
-systemctl --no-pager --lines=3 status gridcast-worker gridcast-app 2>/dev/null || true
+if $web; then
+    systemctl restart gridcast-api
+    systemctl reload nginx
+fi
+systemctl --no-pager --lines=3 status gridcast-worker gridcast-api 2>/dev/null || true
