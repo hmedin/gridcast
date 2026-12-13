@@ -154,6 +154,8 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "LOAD_EXTRA": train.LOAD_EXTRA,
             "LOAD_DROP": sorted(train.LOAD_DROP),
             "LOAD_FEATS": sorted(train.LOAD_FEATS),
+            "FEEDBACK": bool(getattr(args, "feedback", False)),
+            "PEAK_WEIGHT": train.PEAK_WEIGHT,
             "LOAD_MONOTONE": train.LOAD_MONOTONE,
             "LOAD_HUBER": train.LOAD_HUBER,
             "CURVES": __import__("model.load_hybrid").load_hybrid.CURVES,
@@ -216,6 +218,8 @@ def main() -> None:
     p.add_argument("--train-days", type=int, help="training window in days (default 365)")
     p.add_argument("--load-drop", default="", help="load: comma list of stations,lags,season")
     p.add_argument("--load-feats", default="", help="load: comma list of holidays,cold,sun")
+    p.add_argument("--feedback", action="store_true", help="load: recent-misses correction")
+    p.add_argument("--peak-weight", type=float, help="load: weight rows by (load/mean)^K")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
@@ -309,6 +313,8 @@ def main() -> None:
         features.USE_ECMWF = True
         model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"
         model_data.EXTRA_SOURCES.add(model_data.ECMWF_SOURCE)
+    if a.peak_weight is not None:
+        train.PEAK_WEIGHT = a.peak_weight
     if a.load_feats:
         train.LOAD_FEATS = set(a.load_feats.split(","))
     if a.load_drop:
@@ -350,6 +356,11 @@ def main() -> None:
         train.PARAMS["linear_tree"] = True
         train.PARAMS["objective"] = "huber"  # L1 is not allowed with linear trees
     res = run(h, a.target, test_days, a.retrain_days)
+    if a.feedback and a.target == "load" and len(res):
+        from model import feedback
+
+        res, coef = feedback.apply_backtest(res)
+        print(f"feedback: last fitted a, b = {coef}")
     if res.empty:
         print("no testable days (need weather, actuals and 60 training days)")
         return

@@ -287,3 +287,18 @@ Engineered load inputs vs v7 (full year, 7-day blocks), all switches off:
 | holidays: Dec 20-Jan 2, days next to holidays, spring break | 1.90% | -0.3 (-6 to +6) | no; test year holds only Jan 1-2 of the Christmas period, retest in January |
 | cold: wind over load centres, wind x heating degree-hours | 1.89% | -8 (-17 to +1) | no; retest after this winter |
 | sun: sunlight and cloud over load centres (rooftop solar) | 1.89% | -2 (-10 to +6) | no |
+
+### Peaks (2026-12-13)
+
+"Peak hour" chosen by the *actual* daily maximum overstates the miss: that hour is
+picked partly because load spiked above any forecast (v7 -959 MW, ERCOT +146).
+Grouped by each forecaster's *own* forecast level, v7's top-decile bias is -586 MW
+(MAE 1,343) vs ERCOT +598 (MAE 1,333): at forecast peaks our accuracy matches ERCOT's;
+ERCOT forecasts peaks high, we run low. The level runs ~265 MW low at every load
+level, and our peak hour matches the actual one on 45% of days vs ERCOT's 61%.
+
+| Experiment vs v7 (full year) | MAPE | vs v7 (MW) | Verdict |
+|---|---|---|---|
+| Recent-misses correction (--feedback), walk-forward | 1.87% | -23 (-59 to +10) | not clear; on its active days (Mar 18-Dec 11) 1.78% -> 1.74%, -29 (-75 to +11); off |
+| Peak weighting (load/mean)^2 | 1.91% | +7 (-2 to +16) | no |
+| Peak weighting (load/mean)^4 | 1.96% | +25 (+4 to +47) | worse |

@@ -106,3 +106,18 @@ def test_load_drop_groups():
         assert {"t_w", "td_w", "nbm_t_w", "hour"} <= got
     finally:
         train.LOAD_DROP = saved
+
+
+def test_peak_weight_favours_high_load_rows():
+    import pandas as pd
+
+    rows = pd.DataFrame({"day": [pd.Timestamp("2026-01-01").date()] * 3, "yn": [40e3, 50e3, 60e3]})
+    assert train.recency_weights(rows, "load") is None
+    saved = train.PEAK_WEIGHT
+    try:
+        train.PEAK_WEIGHT = 2.0
+        w = train.recency_weights(rows, "load")
+        assert w[0] < w[1] < w[2] and abs(w[1] - 1.0) < 1e-9
+        assert train.recency_weights(rows.assign(yn=1.0), "solar") is None
+    finally:
+        train.PEAK_WEIGHT = saved

@@ -228,13 +228,24 @@ def fit(train: pd.DataFrame, target: str):
     return model, cols, bias_line(held, late["yn"].to_numpy(float))
 
 
+# Experiment (backtest --peak-weight K): load rows weighted by (load / its mean) ** K,
+# so high-load hours count more and the trees stop rounding off the daily peak.
+PEAK_WEIGHT = 0.0
+
+
 def recency_weights(rows: pd.DataFrame, target: str) -> np.ndarray | None:
-    """Per-row weights from each row's age relative to the newest training day."""
+    """Per-row weights from each row's age relative to the newest training day (and,
+    for load with PEAK_WEIGHT, its level)."""
+    w = None
     hl = HALF_LIFE_DAYS.get(target)
-    if hl is None or rows.empty:
-        return None
-    age = (pd.to_datetime(rows["day"].max()) - pd.to_datetime(rows["day"])).dt.days.to_numpy()
-    return 0.5 ** (age / hl)
+    if hl is not None and not rows.empty:
+        age = (pd.to_datetime(rows["day"].max()) - pd.to_datetime(rows["day"])).dt.days
+        w = 0.5 ** (age.to_numpy() / hl)
+    if target == "load" and PEAK_WEIGHT and not rows.empty:
+        y = rows["yn"].to_numpy(float)
+        lvl = np.nan_to_num((y / np.nanmean(y)) ** PEAK_WEIGHT, nan=1.0)
+        w = lvl if w is None else w * lvl
+    return w
 
 
 def conformal_scale(y, lo, hi, target_coverage: float = 0.8) -> float:
