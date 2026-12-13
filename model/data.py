@@ -27,7 +27,7 @@ class History:
     nbm: pd.DataFrame = field(default_factory=pd.DataFrame)  # NBM station rows (pipeline.nbm)
     wind_region: pd.DataFrame = field(default_factory=pd.DataFrame)  # region, actual_mw, hsl_mw
     nbm_grid: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source nbmgrid
-    ecmwf: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source ecmwf_om
+    ecmwf: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source ECMWF_SOURCE
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -43,7 +43,9 @@ def _utc(df: pd.DataFrame, *cols: str) -> pd.DataFrame:
 
 # Experimental weather sources, loaded only when a backtest switch asks for them
 # (they're large; the live issue on the small server must not pull them).
-EXTRA_SOURCES: set[str] = set()  # subset of {"nbmgrid", "ecmwf_om"}
+EXTRA_SOURCES: set[str] = set()  # subset of {"nbmgrid", "ecmwf_om", "ecmwf"}
+# which ECMWF copy fills History.ecmwf: "ecmwf_om" (Open-Meteo screen) or "ecmwf" (open data)
+ECMWF_SOURCE = "ecmwf_om"
 
 
 def _extra(engine: Engine, source: str, a, b) -> pd.DataFrame:
@@ -86,7 +88,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         "valid_time",
     )
     nbm_grid = _extra(engine, "nbmgrid", a, b)
-    ecmwf = _extra(engine, "ecmwf_om", a, b)
+    ecmwf = _extra(engine, ECMWF_SOURCE, a, b)
     nbm = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbm")
     nbm = _utc(
         nbm.reindex(

@@ -137,6 +137,9 @@ def main() -> None:
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
+    p.add_argument(
+        "--ecmwf-open", action="store_true", help="add ECMWF open-data wind drivers (e_*)"
+    )
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
     p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
     p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
@@ -153,9 +156,10 @@ def main() -> None:
     if a.nbm_grid:
         features.USE_NBM_GRID = True
         model_data.EXTRA_SOURCES.add("nbmgrid")
-    if a.ecmwf:
+    if a.ecmwf or a.ecmwf_open:
         features.USE_ECMWF = True
-        model_data.EXTRA_SOURCES.add("ecmwf_om")
+        model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"
+        model_data.EXTRA_SOURCES.add(model_data.ECMWF_SOURCE)
     h = load_history(get_engine(), a.start - train.TRAIN_WINDOW, end)
     if a.no_plants:
         h.plants = h.plants.iloc[0:0]
