@@ -1,7 +1,7 @@
 import { useApi, type NetLoad as NL } from '../api'
 import { axisGW, fmtGW } from '../format'
 import { useChartTheme } from '../theme'
-import { TimeChart } from './charts'
+import { TimeChart } from './TimeChart'
 import { Kpi, Loadable, Panel } from './ui'
 
 const when = (iso: string) =>

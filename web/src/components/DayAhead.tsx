@@ -3,7 +3,7 @@ import { BASIS_LABEL, TARGETS, TARGET_LABEL, qs, useApi, type Basis, type DailyE
 import { axisGW, axisMW, fmtGW, fmtMW, fmtPct } from '../format'
 import type { ForecastRange as FR } from '../api'
 import { useChartTheme } from '../theme'
-import { TimeChart } from './charts'
+import { TimeChart } from './TimeChart'
 import { Loadable, Panel, Toggle } from './ui'
 
 const RANGES = [2, 7, 30] as const
@@ -87,7 +87,7 @@ export function DayAhead() {
                 ? [{ key: 'potential', name: 'Could have produced', color: t.ink2, kind: 'dash' as const, width: 1.5 }]
                 : []),
               ...(back
-                ? [{ key: 'earlier', name: `Actual, ${compare === 'day' ? 'day' : 'week'} before`, color: t.ink2, kind: 'line' as const, width: 1.5 }]
+                ? [{ key: 'earlier', name: `Actual, ${compare === 'day' ? 'day' : 'week'} before`, color: t.bar, kind: 'dash' as const, width: 1.5 }]
                 : []),
               { key: 'ercot', name: 'ERCOT day-ahead', color: t.ercot, kind: 'dash', width: 2 },
               { key: 'gridcast', name: 'gridcast', color: t.gridcast, kind: 'line', width: 2.5 },

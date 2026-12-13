@@ -1,7 +1,7 @@
 import { useApi, type Now } from '../api'
 import { axisGW, fmtGW, fmtNum, fmtPrice } from '../format'
 import { FUELS, FUEL_LABEL, useChartTheme } from '../theme'
-import { TimeChart } from './charts'
+import { TimeChart } from './TimeChart'
 import { Kpi, Loadable, Panel } from './ui'
 
 const timeOf = (iso: string) =>

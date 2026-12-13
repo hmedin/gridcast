@@ -1,7 +1,7 @@
 import { useApi, type GridConditions } from '../api'
 import { axisGW, fmtGW, fmtNum } from '../format'
 import { useChartTheme } from '../theme'
-import { TimeChart } from './charts'
+import { TimeChart } from './TimeChart'
 import { Kpi, Loadable, Panel } from './ui'
 
 const STATE = {

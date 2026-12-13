@@ -2,7 +2,7 @@ import { useUrlState } from '../urlState'
 import { qs, useApi, type PriceLocations, type PriceTrace } from '../api'
 import { fmtPrice } from '../format'
 import { useChartTheme } from '../theme'
-import { TimeChart } from './charts'
+import { TimeChart } from './TimeChart'
 import { Loadable, Panel } from './ui'
 
 export function Prices() {

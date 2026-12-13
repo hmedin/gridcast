@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useApi, type PriceRisk as PR, type PriceRiskRow, type RiskLevel } from '../api'
 import { axisGW, fmtGW, fmtLongDay, fmtNum, fmtPrice } from '../format'
 import { useChartTheme } from '../theme'
-import { TimeChart } from './charts'
+import { TimeChart } from './TimeChart'
 import { Loadable, Panel } from './ui'
 
 const RISK: Record<RiskLevel, { label: string; icon: string }> = {
