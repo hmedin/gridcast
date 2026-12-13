@@ -70,7 +70,9 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
         weather += pref("heat_")  # with t_prev24 (via "t_"), only when features.USE_HEAT
         weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
-        extra = LOAD_EXTRA + [c for g in sorted(LOAD_FEATS) for c in LOAD_FEAT_COLS[g]]
+        extra = LOAD_EXTRA + [c for g in sorted(LOAD_FEATS) for c in LOAD_FEAT_COLS.get(g, [])]
+        if "zonecloud" in LOAD_FEATS:
+            extra += [c for c in columns if c.startswith("cc_z_")]
         out = CALENDAR + weather + lags + [c for c in extra if c in columns]
         return [c for c in out if not dropped(c)]
     if target == "solar":
@@ -124,15 +126,17 @@ def to_mw(pred: np.ndarray | pd.Series, df: pd.DataFrame, target: str) -> pd.Ser
 BIAS_CORRECT: set[str] = set()
 # held-out bias per 4-hour block of the day instead of one line (backtest --bias-by-hour)
 BIAS_BY_HOUR = False
-LOAD_EXTRA: list[str] = []
+LOAD_EXTRA: list[str] = []  # experiment: e.g. ["sun_elev"] (backtest --load-sun)
 # Experiment (backtest --load-drop): input groups left out of the load models.
-LOAD_DROP: set[str] = set()  # of {"stations", "lags", "season"}
+LOAD_DROP: set[str] = set()  # of {"stations", "lags", "season", "weekend", "clock"}
 # Experiment (backtest --load-feats): extra engineered load inputs.
-LOAD_FEATS: set[str] = set()  # of {"holidays", "cold", "sun"}
+LOAD_FEATS: set[str] = set()  # of {"holidays", "cold", "sun", "thermal", "zonecloud"}
 LOAD_FEAT_COLS = {
     "holidays": ["xmas_period", "near_holiday", "spring_break"],
     "cold": ["ws_load", "chill"],
     "sun": ["ghi_load", "cc_load"],
+    "thermal": ["enth_w", "enth_cool", "t_ewm3", "t_ewm12", "t_ewm24"],
+    "wind10": ["ws10_load", "u10_load", "v10_load", "chill10"],
 }
 
 
@@ -141,10 +145,11 @@ def dropped(c: str) -> bool:
         return True  # single-city temperatures/dewpoints; weighted averages stay
     if "lags" in LOAD_DROP and c in ("y_lag48", "y_lag168"):
         return True
-    return "season" in LOAD_DROP and c in (
-        "doy_sin",
-        "doy_cos",
-    )  # experiment: e.g. ["sun_elev"] (backtest --load-sun)
+    if "weekend" in LOAD_DROP and c == "weekend":
+        return True
+    if "clock" in LOAD_DROP and c in ("hour", "dow"):
+        return True  # the ridge and curves keep their own hour/day-type terms
+    return "season" in LOAD_DROP and c in ("doy_sin", "doy_cos")
 
 
 BIAS_DAYS = 30

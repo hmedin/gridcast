@@ -452,3 +452,54 @@ def test_load_feats_switch_adds_columns():
         assert {"ghi_load", "cc_load"} <= set(got)
     finally:
         train.LOAD_FEATS = saved
+
+
+def test_enthalpy_rises_with_heat_and_humidity():
+    import pandas as pd
+
+    from model.features import enthalpy
+
+    t = pd.Series([24.0, 24.0, 35.0])
+    td = pd.Series([12.9, 20.0, 20.0])  # ~50% RH at 24 C, then muggy, then hot and muggy
+    h = enthalpy(t, td)
+    assert 44 < h[0] < 48  # ~45 kJ/kg: the comfort base
+    assert h[0] < h[1] < h[2]
+
+
+def test_drop_groups_for_time_features():
+    from model import train
+
+    cols = ["hour", "dow", "weekend", "holiday", "doy_sin", "doy_cos", "t_w"]
+    saved = set(train.LOAD_DROP)
+    try:
+        train.LOAD_DROP = {"season", "weekend"}
+        assert set(train.feature_columns("load", cols)) >= {"hour", "dow", "holiday"}
+        assert "weekend" not in train.feature_columns("load", cols)
+        train.LOAD_DROP = {"season", "weekend", "clock"}
+        got = set(train.feature_columns("load", cols))
+        assert "holiday" in got and not got & {"hour", "dow", "weekend", "doy_sin"}
+    finally:
+        train.LOAD_DROP = saved
+
+
+def test_wind10_features_use_only_the_days_run():
+    import pandas as pd
+
+    from model.features import wind10_features
+    from pipeline.config import POINTS, operating_day_hours
+
+    hours = operating_day_hours(pd.Timestamp("2026-01-10").date())
+    run = pd.Timestamp("2026-01-09 12:00", tz="UTC")
+    pts = [p.name for p in POINTS if p.role == "load"]
+    rows = []
+    for r, speed in ((run, 5.0), (run - pd.Timedelta(hours=6), 50.0)):  # other run ignored
+        for p in pts:
+            for h in hours:
+                rows.append((r, p, h, speed, 180.0))  # wind from the south
+    w10 = pd.DataFrame(
+        rows, columns=["run_time", "point", "valid_time", "wind_speed_10m", "wind_dir_10m"]
+    )
+    f = wind10_features(w10, run, hours)
+    assert len(f) == len(hours)
+    assert abs(f["ws10_load"].mean() - 5.0) < 1e-9
+    assert abs(f["v10_load"].mean() - 5.0) < 1e-9 and abs(f["u10_load"].mean()) < 1e-9

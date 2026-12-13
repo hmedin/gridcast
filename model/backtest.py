@@ -317,6 +317,10 @@ def main() -> None:
         train.PEAK_WEIGHT = a.peak_weight
     if a.load_feats:
         train.LOAD_FEATS = set(a.load_feats.split(","))
+        features.USE_THERMAL = "thermal" in train.LOAD_FEATS
+        from model import data as model_data
+
+        model_data.LOAD_WIND10 = "wind10" in train.LOAD_FEATS
     if a.load_drop:
         train.LOAD_DROP = set(a.load_drop.split(","))
     if a.train_days:

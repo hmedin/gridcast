@@ -229,6 +229,19 @@ class WeatherForecast(Base):
     __table_args__ = (Index("ix_weather_forecast_valid", "source", "point", "valid_time"),)
 
 
+class WeatherWind10(Base):
+    """HRRR 10 m wind at the weather points, for the run a forecast uses (pipeline.wind10).
+    Kept apart from weather_forecast so older, archived weather rows stay untouched."""
+
+    __tablename__ = "weather_wind10"
+    run_time: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    point: Mapped[str] = mapped_column(String(32), primary_key=True)
+    valid_time: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    wind_speed_10m: Mapped[float | None] = mapped_column(Float)  # m/s
+    wind_dir_10m: Mapped[float | None] = mapped_column(Float)  # degrees, blowing from
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
 class WeatherObs(Base):
     """NWS station observations: labels and analysis only, never model inputs for day D."""
 

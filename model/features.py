@@ -179,6 +179,11 @@ def weather_features(wx: pd.DataFrame, weights: dict[str, pd.Series] | None = No
     if ("ghi_wm2", ROLE_POINTS["load"][0]) in wx.columns:
         out["ghi_load"] = weighted_load_temp(wx, "ghi_wm2")
         out["cc_load"] = weighted_load_temp(wx, "cloud_pct")
+        # cloud cover by ERCOT weather zone (load experiment, LOAD_FEATS "zonecloud")
+        zone_of = {p.name: p.zone for p in POINTS if p.role == "load"}
+        cc = wx["cloud_pct"][[c for c in ROLE_POINTS["load"] if ("cloud_pct", c) in wx.columns]]
+        for z, g in cc.T.groupby(lambda c: zone_of[c]):
+            out[f"cc_z_{z}"] = g.T.mean(axis=1)
     for p in ROLE_POINTS["solar"]:
         out[f"ghi_{p}"] = wx[("ghi_wm2", p)]
         out[f"cc_{p}"] = wx[("cloud_pct", p)]
@@ -367,6 +372,58 @@ def heat_features(
     return out
 
 
+def wind10_features(w10: pd.DataFrame, run: pd.Timestamp, hours: pd.DatetimeIndex) -> pd.DataFrame:
+    """Load-weighted 10 m wind speed and its u/v parts, from the day's own HRRR run."""
+    out = pd.DataFrame(index=hours)
+    if w10 is None or w10.empty:
+        return out
+    w = w10[(w10["run_time"] == run) & w10["valid_time"].isin(hours)]
+    if w.empty:
+        return out
+    rad = np.radians(w["wind_dir_10m"])
+    w = w.assign(u=-w["wind_speed_10m"] * np.sin(rad), v=-w["wind_speed_10m"] * np.cos(rad))
+    piv = w.pivot_table(index="valid_time", columns="point", values=["wind_speed_10m", "u", "v"])
+    piv = piv.reindex(hours)
+    out["ws10_load"] = weighted_load_temp(piv, "wind_speed_10m")
+    out["u10_load"] = weighted_load_temp(piv, "u")
+    out["v10_load"] = weighted_load_temp(piv, "v")
+    return out
+
+
+USE_THERMAL = False  # load experiment (train.LOAD_FEATS "thermal"), set by the backtest
+ENTHALPY_BASE = 45.0  # kJ/kg dry air: roughly 24 C at 50% relative humidity
+
+
+def enthalpy(t_c: pd.Series, td_c: pd.Series) -> pd.Series:
+    """Moist-air enthalpy (kJ per kg of dry air) from temperature and dewpoint at sea
+    level: the heat plus moisture an air conditioner has to remove."""
+    e = 6.112 * np.exp(17.67 * td_c / (td_c + 243.5))  # vapour pressure, hPa
+    w = 0.622 * e / (1013.25 - e)  # humidity ratio, kg water per kg dry air
+    return 1.006 * t_c + w * (2501.0 + 1.86 * t_c)
+
+
+def thermal_features(
+    weather: pd.DataFrame, run: pd.Timestamp, hours: pd.DatetimeIndex
+) -> pd.DataFrame:
+    """Building response from the day's own forecast run (published before issue
+    time): load-weighted enthalpy, enthalpy above a comfort base, and temperature
+    smoothed over 3, 12 and 24 hours (thermal mass: a hot afternoon keeps loading the
+    evening). Smoothing starts at the run's first hour, all of it forecast."""
+    span = pd.date_range(min(pd.Timestamp(run), hours[0]), hours[-1], freq="h")
+    w = weather[(weather["run_time"] == run) & weather["valid_time"].isin(span)]
+    piv = w.pivot_table(index="valid_time", columns="point", values=["temp_c", "dewpoint_c"])
+    piv = piv.reindex(span)
+    t = weighted_load_temp(piv, "temp_c")
+    td = weighted_load_temp(piv, "dewpoint_c")
+    h = enthalpy(t, td)
+    out = pd.DataFrame(index=hours)
+    out["enth_w"] = h.reindex(hours)
+    out["enth_cool"] = (h - ENTHALPY_BASE).clip(lower=0).reindex(hours)
+    for hl in (3, 12, 24):
+        out[f"t_ewm{hl}"] = t.ewm(halflife=hl, ignore_na=True).mean().reindex(hours)
+    return out
+
+
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     """One row per hour of ``day``: features, the actual (``y``, NaN if not yet known),
     and ``cap`` for solar/wind. None if the day's weather run isn't stored."""
@@ -384,6 +441,12 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     f["sun_elev"] = sun_elevation(hours)
     if USE_HEAT and target == "load":
         f = pd.concat([f, heat_features(h.weather, run, hours)], axis=1)
+    if USE_THERMAL and target == "load":
+        f = pd.concat([f, thermal_features(h.weather, run, hours)], axis=1)
+    if target == "load" and not h.wind10.empty:
+        f = pd.concat([f, wind10_features(h.wind10, run, hours)], axis=1)
+        if "ws10_load" in f and "hdh" in f:
+            f["chill10"] = f["hdh"] * f["ws10_load"]
     if USE_NBM_GRID and target in NBM_GRID_TARGETS:
         f = pd.concat([f, grid_features(h.nbm_grid, day, hours, weights, "g_")], axis=1)
     if USE_ECMWF and target in ECMWF_TARGETS:
