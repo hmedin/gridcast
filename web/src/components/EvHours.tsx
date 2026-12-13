@@ -11,8 +11,20 @@ export function EvHours() {
   const day = picked ?? days.data?.[0] ?? null
   const ci = useApi<Carbon>(day ? `/api/carbon?${qs({ day })}` : null)
   return (
-    <Panel id="ev" title="When to plug in"
-      desc="The cleanest hours to charge an EV or run big appliances: estimated carbon intensity of ERCOT's generation each hour, from the fuel mix.">
+    <Panel id="ev" title="When to plug in" desc="The cleanest hours to charge an EV or run big appliances."
+      info={<>
+        <p>Estimated carbon intensity of ERCOT's generation each hour: each fuel's output times an emission factor, divided by total output. Batteries count as zero at the moment they discharge. Highlighted bars are the cleanest 3-hour window. Most Texas households don't pay wholesale prices, so cleanest isn't always cheapest at home.</p>
+        <p>Emission factors (kg CO₂ per MWh, EPA eGRID-based):</p>
+        <div className="table-wrap">
+          <table>
+            <tbody>
+              {Object.entries(factors.data?.kg_co2_per_mwh ?? {}).map(([f, v]) => (
+                <tr key={f}><td>{f.replaceAll('_', ' ')}</td><td>{fmtNum(v)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>}>
       <div className="controls">
         <label className="field" htmlFor="ev-day">
           Day
@@ -31,24 +43,7 @@ export function EvHours() {
               </div>
             )}
             <BarsChart data={ci.data.hours} x="label" y="kg_per_mwh" name="Carbon intensity"
-              format={(v) => `${fmtNum(v)} kg/MWh`} highlight={(r) => Boolean((r as { cleanest?: boolean }).cleanest)} height={240} />
-            <p className="note">Highlighted bars are the cleanest 3-hour window. Most Texas households don't pay wholesale prices, so cleanest isn't always cheapest at home.</p>
-            <details>
-              <summary>How this is estimated</summary>
-              <p className="note">
-                Each fuel's output × an emission factor, divided by total output. Batteries count as zero at the moment
-                they discharge. Factors (kg CO₂ per MWh, EPA eGRID-based):
-              </p>
-              <div className="table-wrap">
-                <table>
-                  <tbody>
-                    {Object.entries(factors.data?.kg_co2_per_mwh ?? {}).map(([f, v]) => (
-                      <tr key={f}><td>{f.replaceAll('_', ' ')}</td><td>{fmtNum(v)}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </details>
+              format={(v) => `${fmtNum(v)} kg/MWh`} yFormat={(v) => `${v} kg`} highlight={(r) => Boolean((r as { cleanest?: boolean }).cleanest)} height={240} />
           </>
         )}
       </Loadable>

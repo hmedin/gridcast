@@ -26,3 +26,12 @@ export function ago(minutes: number | undefined): string {
   if (minutes == null) return 'never'
   return minutes < 90 ? `${minutes} min ago` : `${(minutes / 60).toFixed(1)} h ago`
 }
+
+/** Grid-scale power in GW (inputs are MW). */
+export const fmtGW = (mw: number | null | undefined, digits = 1) =>
+  mw == null ? 'n/a' : `${(mw / 1000).toFixed(digits)} GW`
+/** Axis tick for MW data shown in GW: 45000 -> "45 GW". */
+export const axisGW = (mw: number) => `${Number((mw / 1000).toFixed(1))} GW`
+/** Axis tick for MW data kept in MW: 1500 -> "1.5k MW". */
+export const axisMW = (mw: number) =>
+  Math.abs(mw) >= 1000 ? `${Number((mw / 1000).toFixed(1))}k MW` : `${mw} MW`

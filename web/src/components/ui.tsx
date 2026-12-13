@@ -1,11 +1,36 @@
-import type { ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 
-export function Panel(props: { title: string; desc?: ReactNode; children: ReactNode; id?: string }) {
+/** A dashboard panel. ``desc`` is one short line; longer explanations go in ``info``,
+ * behind an "About this chart" disclosure, so the page stays scannable. */
+export function Panel(props: {
+  title: string
+  desc?: ReactNode
+  info?: ReactNode
+  children: ReactNode
+  id?: string
+  className?: string
+  action?: ReactNode
+}) {
   return (
-    <section className="panel" id={props.id} aria-labelledby={props.id ? `${props.id}-h` : undefined}>
-      <h2 id={props.id ? `${props.id}-h` : undefined}>{props.title}</h2>
-      {props.desc && <p className="desc">{props.desc}</p>}
+    <section
+      className={`panel ${props.className ?? ''}`}
+      id={props.id}
+      aria-labelledby={props.id ? `${props.id}-h` : undefined}
+    >
+      <div className="panel-head">
+        <div>
+          <h2 id={props.id ? `${props.id}-h` : undefined}>{props.title}</h2>
+          {props.desc && <p className="desc">{props.desc}</p>}
+        </div>
+        {props.action}
+      </div>
       {props.children}
+      {props.info && (
+        <details className="about">
+          <summary>About this chart</summary>
+          <div className="about-body">{props.info}</div>
+        </details>
+      )}
     </section>
   )
 }
@@ -35,6 +60,35 @@ export function Kpi(props: { label: string; value: ReactNode; sub?: ReactNode; m
       <div className={props.muted ? 'v muted' : 'v'}>{props.value}</div>
       {props.sub && <div className="s">{props.sub}</div>}
     </div>
+  )
+}
+
+const NUM = /([+−-]?\$?\d[\d,]*(?:\.\d+)?\s?(?:GW|MW|°F|%|\/MWh))/g
+
+/** Text with its key numbers (values with units) in bold. */
+export function Rich({ text }: { text: string }) {
+  const parts = text.split(NUM)
+  return (
+    <>
+      {parts.map((p, i) => (i % 2 ? <b key={i}>{p}</b> : <Fragment key={i}>{p}</Fragment>))}
+    </>
+  )
+}
+
+/** A list that shows the first ``n`` items and a button for the rest. */
+export function ShowMore<T>(props: { items: T[]; n: number; render: (item: T) => ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false)
+  const shown = open ? props.items : props.items.slice(0, props.n)
+  const rest = props.items.length - props.n
+  return (
+    <>
+      <ul className={props.className}>{shown.map(props.render)}</ul>
+      {rest > 0 && (
+        <button type="button" className="linkish" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? 'Show fewer' : `Show ${rest} more`}
+        </button>
+      )}
+    </>
   )
 }
 

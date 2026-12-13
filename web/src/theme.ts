@@ -14,6 +14,10 @@ export interface ChartTheme {
   barMuted: string // lighter/darker step of slot 1, for non-highlighted bars
   barStrong: string // emphasis step of slot 1
   fuel: Record<string, string>
+  // Diverging pair from the palette: blue <-> red with a neutral grey midpoint.
+  divNeg: string
+  divMid: string
+  divPos: string
 }
 
 // Stacking order bottom -> top; adjacent pairs validated for colour-blind separation
@@ -50,6 +54,9 @@ export const LIGHT: ChartTheme = {
     solar: '#f2a600',
     power_storage: '#ee7fac',
   },
+  divNeg: '#257de0',
+  divMid: '#efefef',
+  divPos: '#ec4647',
 }
 export const DARK: ChartTheme = {
   dark: true,
@@ -72,6 +79,9 @@ export const DARK: ChartTheme = {
     solar: '#d28e05',
     power_storage: '#e24d8b',
   },
+  divNeg: '#338ced',
+  divMid: '#383838',
+  divPos: '#eb6263',
 }
 
 function useMedia(query: string): boolean {
