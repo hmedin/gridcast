@@ -39,6 +39,28 @@ def build_scheduler() -> BlockingScheduler:
         id="postings",
         misfire_grace_time=30,
     )
+    # Lock tomorrow's forecast before 10:00 CT (three tries; a done day is skipped),
+    # snapshot ERCOT's day-ahead forecast just after 10:00, grade hourly.
+    from model import grade, issue
+
+    for minute in (40, 47, 54):
+        sched.add_job(
+            lambda: issue.run_job(engine),
+            CronTrigger(hour=9, minute=minute, timezone=CT),
+            id=f"issue_{minute}",
+            misfire_grace_time=240,
+        )
+    sched.add_job(
+        lambda: issue.run_snapshot_job(engine),
+        CronTrigger(hour=10, minute=2, timezone=CT),
+        id="ercot_snapshot",
+        misfire_grace_time=900,
+    )
+    sched.add_job(
+        lambda: grade.run_job(engine),
+        CronTrigger(minute=45, timezone=CT),
+        id="grade",
+    )
     sched.add_job(
         lambda: ingest.run_hourly(engine),
         CronTrigger(minute=20, timezone=CT),

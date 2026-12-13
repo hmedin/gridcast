@@ -1,0 +1,228 @@
+"""Issue tomorrow's locked forecast for load, solar and wind.
+
+    uv run python -m model.issue             # issue for tomorrow (Central)
+    uv run python -m model.issue --dry-run   # build and print, write nothing
+
+Rules (CLAUDE.md): only data available at issue time (10:00 CT on D-1) is used, and
+forecasts are append-only. The job refuses if the day is already issued or the issue
+time has passed, so the scheduler can safely retry it. Each target is trained on the
+365 days ending at D-2, exactly as in the backtest, and stored with its 80% range,
+the model version and the weather run. The permanent baseline is stored alongside.
+
+    uv run python -m model.issue --snapshot  # ERCOT's day-ahead forecast, just after 10:00
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+from sqlalchemy import Engine, insert, select, text
+
+from db.models import ErcotForecastSnapshot, Forecast
+from db.session import get_engine
+from model import baselines, features, train
+from model.data import load_history
+from pipeline.config import CT, UTC, issue_time, operating_day_hours
+from pipeline.jobs import job_run, setup_logging
+
+log = logging.getLogger("gridcast")
+TARGETS = ("load", "solar", "wind")
+
+
+class Refused(Exception):
+    """The forecast can't be issued (already issued, or past issue time)."""
+
+
+def tomorrow(now: datetime) -> date:
+    return now.astimezone(CT).date() + timedelta(days=1)
+
+
+def check_can_issue(day: date, now: datetime, already: bool) -> None:
+    if already:
+        raise Refused(f"{day} already issued")
+    if now >= issue_time(day):
+        raise Refused(f"{day}: issue time {issue_time(day):%Y-%m-%d %H:%M %Z} has passed")
+
+
+def forecast_rows(h, target: str, day: date, issued_at: datetime) -> list[dict]:
+    """Rows for ``day``: gridcast (with 80% range) and baseline. Empty if no weather."""
+    drivers = baselines.DRIVERS[target]
+    days = [
+        day - train.TRAIN_WINDOW + timedelta(days=k) for k in range(train.TRAIN_WINDOW.days + 1)
+    ]
+    df = train.with_target(features.build(h, target, days, drivers), target)
+    test = df[df["day"] == day]
+    tr = df[(df["day"] <= day - timedelta(days=2)) & (df["day"] >= day - train.TRAIN_WINDOW)]
+    if test.empty or tr["day"].nunique() < 60:
+        return []
+    model, b, rng = train.fit(tr, target), baselines.fit(tr, target), train.fit_range(tr, target)
+    pred = train.predict(model, test, target)
+    lo, hi = train.predict_range(rng, test, target)
+    base = train.to_mw(baselines.predict(test, target, b), test, target)
+    run = test["weather_run"].iloc[0]
+    wx = f"hrrr {pd.Timestamp(run):%Y-%m-%dT%HZ}"
+    rows = []
+    for ts in test.index:
+        common = {
+            "operating_day": day,
+            "target": target,
+            "interval_start": ts.to_pydatetime(),
+            "issued_at": issued_at,
+            "weather_run": wx,
+        }
+        rows.append(
+            {
+                **common,
+                "model": "gridcast",
+                "forecast_mw": float(pred[ts]),
+                "p10_mw": float(lo[ts]),
+                "p90_mw": float(hi[ts]),
+                "model_version": train.VERSION,
+            }
+        )
+        if pd.notna(base[ts]):
+            rows.append(
+                {
+                    **common,
+                    "model": "baseline",
+                    "forecast_mw": float(base[ts]),
+                    "p10_mw": None,
+                    "p90_mw": None,
+                    "model_version": "baseline-v1",
+                }
+            )
+    return rows
+
+
+def issue(
+    engine: Engine, day: date | None = None, now: datetime | None = None, dry_run: bool = False
+) -> int:
+    now = now or datetime.now(UTC)
+    day = day or tomorrow(now)
+    with engine.connect() as conn:
+        already = (
+            conn.execute(
+                select(Forecast.operating_day)
+                .where(Forecast.operating_day == day, Forecast.model == "gridcast")
+                .limit(1)
+            ).first()
+            is not None
+        )
+    if not dry_run:
+        check_can_issue(day, now, already)
+    h = load_history(engine, day - train.TRAIN_WINDOW - timedelta(days=8), day + timedelta(days=1))
+    rows, missing = [], []
+    for target in TARGETS:
+        r = forecast_rows(h, target, day, now)
+        (rows.extend(r) if r else missing.append(target))
+    hours = len(operating_day_hours(day))
+    log.info("issue %s: %d rows (%d hours), missing: %s", day, len(rows), hours, missing or "none")
+    if dry_run:
+        print(
+            pd.DataFrame(rows)
+            .pivot_table(index="interval_start", columns=["target", "model"], values="forecast_mw")
+            .round(0)
+            .to_string()
+        )
+        return 0
+    if datetime.now(UTC) >= issue_time(day):  # training took us past the deadline
+        raise Refused(f"{day}: finished after issue time, nothing stored")
+    if rows:
+        with engine.begin() as conn:  # one transaction; the unique key rejects a second issue
+            conn.execute(insert(Forecast), rows)
+    if missing:
+        raise RuntimeError(
+            f"{day}: no forecast for {', '.join(missing)} (weather or history missing)"
+        )
+    return len(rows)
+
+
+def snapshot_rows(latest: pd.DataFrame, day: date, now: datetime) -> list[dict]:
+    """ERCOT's day-ahead forecast for ``day``: its newest posting per target published
+    before issue time, from the live latest-forecast table."""
+    cutoff = pd.Timestamp(issue_time(day))
+    hours = set(operating_day_hours(day))
+    out = []
+    for target, g in latest.groupby("target"):
+        g = g[(g["published_at"] < cutoff) & g["interval_start"].isin(hours)]
+        out += [
+            {
+                "operating_day": day,
+                "target": target,
+                "interval_start": r.interval_start.to_pydatetime(),
+                "forecast_mw": float(r.forecast_mw),
+                "published_at": r.published_at.to_pydatetime(),
+                "snapshot_at": now,
+                "source": "live",
+            }
+            for r in g.itertuples()
+        ]
+    return out
+
+
+def snapshot(engine: Engine, day: date | None = None, now: datetime | None = None) -> int:
+    """Store ERCOT's day-ahead forecast for tomorrow. Run between 10:00 and the next
+    ERCOT posting so the newest posting before issue time is still in the table."""
+    now = now or datetime.now(UTC)
+    day = day or (now.astimezone(CT).date() + timedelta(days=1))
+    with engine.connect() as conn:
+        latest = pd.read_sql(
+            text(
+                "SELECT target, interval_start, forecast_mw, published_at "
+                "FROM ercot_forecast_latest"
+            ),
+            conn,
+        )
+    for c in ("interval_start", "published_at"):
+        latest[c] = pd.to_datetime(latest[c], utc=True)
+    rows = snapshot_rows(latest, day, now)
+    if not rows:
+        raise RuntimeError(f"{day}: no ERCOT forecast published before issue time")
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    with engine.begin() as conn:  # append-only: an existing snapshot is left as is
+        conn.execute(pg_insert(ErcotForecastSnapshot).values(rows).on_conflict_do_nothing())
+    log.info("snapshot %s: %d rows", day, len(rows))
+    return len(rows)
+
+
+def run_job(engine: Engine) -> None:
+    """Scheduler entry: issue tomorrow, quietly skipping if already issued."""
+    with job_run(engine, "issue") as problems:
+        try:
+            issue(engine)
+        except Refused as exc:
+            log.info("issue: %s", exc)
+        except Exception as exc:  # noqa: BLE001 - recorded on the run, retried at the next slot
+            problems.append(f"{type(exc).__name__}: {exc}"[:500])
+
+
+def run_snapshot_job(engine: Engine) -> None:
+    with job_run(engine, "snapshot") as problems:
+        try:
+            snapshot(engine)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"{type(exc).__name__}: {exc}"[:500])
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--snapshot", action="store_true")
+    p.add_argument("--day", type=date.fromisoformat, help="operating day (dry runs only)")
+    a = p.parse_args()
+    setup_logging()
+    engine = get_engine()
+    if a.snapshot:
+        snapshot(engine)
+    else:
+        if a.day and not a.dry_run:
+            p.error("--day is for dry runs; live issues are always for tomorrow")
+        issue(engine, day=a.day, dry_run=a.dry_run)
+
+
+if __name__ == "__main__":
+    main()
