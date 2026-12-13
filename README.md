@@ -57,8 +57,8 @@ in [docs/BACKTEST.md](docs/BACKTEST.md).
 | Target | gridcast | ERCOT day-ahead | Baseline |
 |---|---|---|---|
 | Load (MAPE) | 2.38% | **1.78%** | 4.35% |
-| Solar (MAE) | 1,187 MW | **1,032 MW** | 1,906 MW |
-| Wind (MAE) | 2,058 MW | **1,776 MW** | 4,676 MW |
+| Solar (MAE) | 1,184 MW | **1,032 MW** | 1,906 MW |
+| Wind (MAE) | **1,754 MW** | 1,776 MW | 4,676 MW |
 
 How the scoring works: each day gets one error per forecaster, its mean absolute error in MW
 (for every target, load included), on the hours where gridcast, ERCOT and the actual all exist. A 30-day window
@@ -70,9 +70,9 @@ on; in the backtest the actual falls inside it 77–80% of the time.
 `uv run python -m model.compare --target wind --tag <tag>` adds bias, RMSE, best and worst
 30-day stretches, and a bootstrap interval on the difference between two runs.
 
-ERCOT is still ahead on all three; gridcast beats the baseline by a wide margin and wins
-some 30-day stretches on solar and wind. Live forecasting started on 2026-12-13
-(model `lgbm-v2`).
+On wind, gridcast (model `lgbm-v3`: ECMWF wind plus a model per ERCOT wind region) is now
+slightly ahead of ERCOT over the year and wins 143 of 326 rolling 30-day windows. ERCOT
+is still ahead on load and solar. Live forecasting started on 2026-12-13 with `lgbm-v3`.
 
 ## Running it
 

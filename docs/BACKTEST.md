@@ -16,9 +16,11 @@ Add `--tag` to keep runs apart, and the switches below to repeat an experiment.
 |---|---|---|---|---|---|---|
 | Load | MAPE | 2.38% | **1.78%** | 4.35% | 100 / 345 | 7 / 316 |
 | Solar | MAE | 1,184 MW (3.58% of capacity) | **1,032 MW** (3.12%) | 1,906 MW | 128 / 345 | 73 / 326 |
-| Wind | MAE | 2,064 MW (6.80%) | **1,776 MW** (5.85%) | 4,676 MW | 111 / 345 | 69 / 326 |
+| Wind | MAE | **1,754 MW** (5.78%) | 1,776 MW (5.85%) | 4,676 MW | 153 / 345 | 143 / 326 |
 
-- **ERCOT is ahead on all three targets** over the full year. **We beat the baseline on all three by a wide margin**, so the model is learning real structure.
+- **Wind (`lgbm-v3`) is now slightly ahead of ERCOT** over the year (1,754 vs 1,776 MW) and wins 44% of 30-day windows. ERCOT is still ahead on load and solar.
+- Diagnostics (`model.compare`): load is still biased low (−699 MW on average, −1,307 MW in the top-20% demand hours); ERCOT is biased high on solar (+645 MW) and wind (+858 MW), largely because it forecasts potential output and curtailment removes some of it.
+- The table rows for load and solar are from today's code; the wind row is `lgbm-v3`. **We beat the baseline on all three by a wide margin**, so the model is learning real structure.
 - **Solar and wind win some stretches.** For example, solar beats ERCOT in March and December, and wind in March and April: about 22% of rolling 30-day windows for each. Load almost never wins.
 - **Against potential output** (the larger of output and HSL, so curtailment doesn't count as a miss), ERCOT's lead grows: solar 760 vs our 1,377 MW, wind 1,541 vs our 2,556 MW. Part of our apparent closeness on delivered output is ERCOT being "wrong" only because plants were curtailed.
 - **80% ranges are well calibrated:** the actual fell inside the range in 77% (load), 80% (solar) and 79% (wind) of hours.
@@ -42,6 +44,23 @@ Each change was kept only if it lowered the full-year error. Lower is better.
 | 7 | Bigger wind trees (63 leaves, 60 per leaf) | Wind | 2,058 | 2,060 | ❌ |
 | 8 | Load as the sum of 8 weather-zone models (`--zones`) | Load | 2.57% | 2.63% | ❌ |
 | 9 | NBM station forecasts (29 Texas airports, NOAA's blended model) added to load | Load | 2.57% | **2.38%** | ✅ live as `lgbm-v2` |
+| 10 | ECMWF screen (Open-Meteo, deliberately 2-day-old runs) | Wind | 2,064 | 1,904 | ✅ led to 12 |
+| 10 | same | Load / Solar | 2.38% / 1,184 | 2.38% / 1,205 | ❌ |
+| 11 | Wind as the sum of ERCOT's 5 regional models (`--wind-regions`)* | Wind | 2,064 | 1,926 | ✅ led to 13 |
+| 12 | ECMWF open data, 00Z run on D-1, 100 m wind (`pipeline.ecmwf`) | Wind | 2,064 | 1,885 | ✅ led to 13 |
+| 13 | **12 + 11 together** | Wind | 2,064 | **1,754** | ✅ live as `lgbm-v3` |
+| 14 | Heat build-up: previous-24h temperature + heat index (`--heat`) | Load | 2.38% | 2.40% | ❌ (no real change) |
+| 15 | Held-out bias correction (`--bias-correct`) | Load | 2.38% | 2.33% | ⏸ off: fixes the bias (−699 → −69 MW) but the MAE gain (−42 MW, 95% interval −98 to +15) could be luck |
+
+\* The first regional run silently fell back to the statewide model: ERCOT's regional report
+calls its capacity column `COP HSL <region>`, not `HSL <region>`, so none was stored. Regions
+now scale by their highest actual output in the 30 days before issue time.
+
+**`lgbm-v3` checks before going live (2026-12-13):** gains are real by a day-block bootstrap
+(−310 MW vs v2, 95% interval −370 to −249; also beats 11 and 12 alone); with v3 as the
+default, short backtests reproduce the tested runs to 0.0 MW for wind and leave load and solar
+identical to v2; a server dry run used 518 MB peak and 4 min 27 s, so the issue retries moved to
+9:40, 9:46 and 9:51 CT; ECMWF and regional wind are fetched live on the server.
 
 Not tested: averaging several HRRR runs per day. The archive holds one run per day (the
 run a live forecast would use), so this needs a much larger weather download.
