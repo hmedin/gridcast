@@ -96,3 +96,8 @@ NBM grid (`--nbm-grid`). For any source that beats the current model:
 3. Add its daily fetch before 9:40 CT; dry-run the issue on the server and measure memory.
 4. Ask the owner before switching the live model to a new version.
 
+## Queued: housekeeping (keep last)
+
+- Node 22 -> 24 LTS for the server's web build (deploy/setup-web.sh NODE_LINE) and CI
+  (setup-node `node-version`), so both match the dev PC. Node 22 is supported until
+  April 2027. Rebuild the site and check it after the switch.

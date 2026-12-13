@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Same checks CI runs, on the whole repo, so a commit can't break CI on formatting.
+# Enable once per clone:  git config core.hooksPath .githooks
+set -e
+export PATH="$HOME/.local/bin:$PATH" PYTHONUTF8=1
+if ! uv run ruff format --check . >/dev/null; then
+  uv run ruff format --check . | grep -v "already formatted" || true
+  echo "pre-commit: run 'uv run ruff format .' (whole repo), then commit again" >&2
+  exit 1
+fi
+uv run ruff check . || { echo "pre-commit: fix the lint errors above" >&2; exit 1; }
