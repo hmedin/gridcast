@@ -256,3 +256,68 @@ def test_live_weights_are_equal_without_history_and_combine_matches():
     assert np.allclose(aggregate.combine(m, np.array([0, 1]), w), [3.0, 3.0])
     w = {1: {"m_curves": 0.0, "m_hybrid": 0.0, "m_plain": 1.0}}
     assert np.allclose(aggregate.combine(m, np.array([0, 1]), w), [3.0, 6.0])
+
+
+def test_pick_raw_prefers_uncorrected_v8_rows():
+    from model.issue import pick_raw
+
+    t = pd.Timestamp("2026-12-20T06:00Z")
+    f = pd.DataFrame(
+        [
+            # an older model's forecast never counts
+            {
+                "operating_day": date(2026, 12, 15),
+                "interval_start": t,
+                "model": "gridcast",
+                "forecast_mw": 1.0,
+                "model_version": "lgbm-v7",
+            },
+            # v8 before the correction: gridcast is the uncorrected forecast
+            {
+                "operating_day": date(2026, 12, 16),
+                "interval_start": t + pd.Timedelta(days=1),
+                "model": "gridcast",
+                "forecast_mw": 2.0,
+                "model_version": "lgbm-v8",
+            },
+            # once corrected, the raw row wins over the corrected one
+            {
+                "operating_day": date(2026, 12, 29),
+                "interval_start": t + pd.Timedelta(days=2),
+                "model": "gridcast",
+                "forecast_mw": 9.0,
+                "model_version": "lgbm-v8+fb",
+            },
+            {
+                "operating_day": date(2026, 12, 29),
+                "interval_start": t + pd.Timedelta(days=2),
+                "model": "gridcast_raw",
+                "forecast_mw": 3.0,
+                "model_version": "lgbm-v8",
+            },
+        ]
+    )
+    out = pick_raw(f).sort_values("operating_day")
+    assert list(out["forecast_mw"]) == [2.0, 3.0]
+
+
+def test_live_errors_and_the_correction_waits_for_14_days():
+    import numpy as np
+
+    from model import feedback
+
+    rows, actual = [], {}
+    day0 = date(2026, 12, 14)
+    for k in range(20):
+        d = day0 + timedelta(days=k)
+        for t in operating_day_hours(d):
+            rows.append({"operating_day": d, "interval_start": t, "forecast_mw": 49_000.0})
+            actual[t] = 50_000.0
+    raw, y = pd.DataFrame(rows), pd.Series(actual)
+    errs = feedback.live_errors(raw, y)
+    assert np.allclose(errs["err"], -1_000.0)
+    assert feedback.inputs(errs, day0 + timedelta(days=14), None) is None  # 13 days
+    inp = feedback.inputs(errs, day0 + timedelta(days=16), None)  # 14 days through D-2
+    assert inp is not None
+    adj = feedback.adjustment(np.array([0, 17]), inp, feedback.COEF)
+    assert np.allclose(adj, feedback.COEF[0] * 1_000.0)  # raises a forecast that ran low

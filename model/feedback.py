@@ -33,7 +33,25 @@ MORNING_END_HOUR = 8
 FIT_MIN_DAYS = 60  # backtest: days of history before a and b are refitted
 # Live coefficients (a, b): set from the walk-forward backtest (model.backtest
 # --feedback prints its final fit). Used once MIN_DAYS days of live errors exist.
-COEF = (0.7, 0.4)
+# Refitted on the v8 full-year backtest (2026-12-13; v7's fit was (0.7, 0.4)).
+COEF = (0.17, 0.30)
+LIVE = True  # issue applies it once MIN_DAYS days of v8+ uncorrected errors exist
+
+
+def live_errors(raw: pd.DataFrame, actual: pd.Series) -> pd.DataFrame:
+    """Hourly errors (day, hour, err) of past uncorrected forecasts. ``raw``: rows with
+    operating_day, interval_start, forecast_mw; ``actual``: hourly load, UTC index."""
+    if raw is None or raw.empty:
+        return pd.DataFrame(columns=["day", "hour", "err"])
+    s = raw.set_index(pd.to_datetime(raw["interval_start"], utc=True))
+    err = (s["forecast_mw"] - actual.reindex(s.index)).dropna()
+    return pd.DataFrame(
+        {
+            "day": s.loc[err.index, "operating_day"].to_numpy(),
+            "hour": local_hour(err.index),
+            "err": err,
+        }
+    )
 
 
 def local_hour(index: pd.DatetimeIndex) -> np.ndarray:

@@ -28,7 +28,7 @@ from sqlalchemy import Engine, insert, select, text
 
 from db.models import ErcotForecastSnapshot, Forecast, JobGap
 from db.session import get_engine
-from model import baselines, features, train
+from model import baselines, features, feedback, train
 from model.data import load_history
 from pipeline.config import CT, UTC, issue_time, operating_day_hours
 from pipeline.jobs import job_run, setup_logging
@@ -152,6 +152,8 @@ def forecast_rows(
     issued_at: datetime,
     notes: list[str] | None = None,
     past_members: pd.DataFrame | None = None,
+    past_raw: pd.DataFrame | None = None,
+    rt_load: pd.Series | None = None,
 ) -> list[dict]:
     """Rows for ``day``: gridcast (with 80% range) and baseline. Empty if no weather.
     Problems with the inputs are appended to ``notes``."""
@@ -192,6 +194,31 @@ def forecast_rows(
         new = pd.Series(new, index=test.index)
         shift = new - pred
         pred, lo, hi = new, lo + shift, hi + shift
+    raw, version = None, train.VERSION
+    if members and feedback.LIVE:
+        # recent-misses correction: errors of past *uncorrected* forecasts through D-2
+        # and D-1's morning against real-time load; stored raw so it never feeds on itself
+        raw = pred.copy()
+        y = df["y"] if "y" in df else pd.Series(dtype=float)
+        errs = feedback.live_errors(past_raw, y)
+        prev = (
+            past_raw[past_raw["operating_day"] == day - timedelta(days=1)]
+            if past_raw is not None and len(past_raw)
+            else None
+        )
+        morning = None
+        if prev is not None and len(prev) and rt_load is not None and len(rt_load):
+            fc = prev.set_index(pd.to_datetime(prev["interval_start"], utc=True))["forecast_mw"]
+            morning = feedback.morning_error(fc, rt_load)
+        inp = feedback.inputs(errs, day, morning)
+        if inp is None:
+            log.info(
+                "load: recent-misses correction waits for %d days of v8 errors", feedback.MIN_DAYS
+            )
+        else:
+            adj = feedback.adjustment(feedback.local_hour(test.index), inp, feedback.COEF)
+            pred, lo, hi = pred + adj, lo + adj, hi + adj
+            version = f"{train.VERSION}+fb"
     base = train.to_mw(baselines.predict(test, target, b), test, target)
     wx = weather_runs(test)
     rows = []
@@ -212,9 +239,20 @@ def forecast_rows(
                 "forecast_mw": float(pred[ts]),
                 "p10_mw": float(lo[ts]),
                 "p90_mw": float(hi[ts]),
-                "model_version": train.VERSION,
+                "model_version": version,
             }
         )
+        if raw is not None:  # uncorrected forecast, for the correction's own errors
+            rows.append(
+                {
+                    **common,
+                    "model": "gridcast_raw",
+                    "forecast_mw": float(raw[ts]),
+                    "p10_mw": None,
+                    "p90_mw": None,
+                    "model_version": train.VERSION,
+                }
+            )
         for m, v in members.items():
             rows.append(
                 {
@@ -264,6 +302,55 @@ def past_members(engine: Engine, day: date, days: int = 40) -> pd.DataFrame:
     return pd.concat([live, warm], ignore_index=True)
 
 
+def past_raw(engine: Engine, day: date) -> pd.DataFrame:
+    """Uncorrected v8+ load forecasts for recent days: gridcast_raw where stored, else
+    the gridcast rows of days issued by v8 before the correction switched on."""
+    since = day - timedelta(days=feedback.DAYS + 4)
+    q = text(
+        "SELECT operating_day, interval_start, model, forecast_mw, model_version FROM forecast "
+        "WHERE target = 'load' AND model IN ('gridcast', 'gridcast_raw') "
+        "AND operating_day >= :s AND operating_day < :d"
+    )
+    with engine.connect() as conn:
+        f = pd.read_sql(q, conn, params={"s": since, "d": day})
+    return pick_raw(f)
+
+
+def pick_raw(f: pd.DataFrame) -> pd.DataFrame:
+    """One uncorrected row per hour: gridcast_raw if present, else a plain v8+ gridcast
+    row (never a corrected '+fb' one, never an older model version)."""
+    if f.empty:
+        return f
+    ok = f["model_version"].str.match(r"lgbm-v([89]|\d\d)") & ~f["model_version"].str.endswith(
+        "+fb"
+    )
+    f = f[ok | (f["model"] == "gridcast_raw")]
+    f = f.assign(_r=(f["model"] == "gridcast_raw").astype(int)).sort_values("_r")
+    return f.drop_duplicates(["operating_day", "interval_start"], keep="last").drop(columns="_r")
+
+
+def rt_morning(engine: Engine, day: date) -> pd.Series:
+    """D-1's real-time (5-minute) load, averaged to hours, up to the query time."""
+    prev = operating_day_hours(day - timedelta(days=1))
+    q = text(
+        "SELECT interval_start, load_mw FROM ercot_load WHERE resolution_min = 5 "
+        "AND interval_start >= :a AND interval_start < :b"
+    )
+    with engine.connect() as conn:
+        d = pd.read_sql(
+            q,
+            conn,
+            params={
+                "a": prev[0].to_pydatetime(),
+                "b": (prev[-1] + pd.Timedelta(hours=1)).to_pydatetime(),
+            },
+        )
+    if d.empty:
+        return pd.Series(dtype=float)
+    s = d.set_index(pd.to_datetime(d["interval_start"], utc=True))["load_mw"]
+    return s.resample("h").mean().dropna()
+
+
 def issue(
     engine: Engine, day: date | None = None, now: datetime | None = None, dry_run: bool = False
 ) -> int:
@@ -283,8 +370,19 @@ def issue(
     h = load_history(engine, day - train.TRAIN_WINDOW - timedelta(days=8), day + timedelta(days=1))
     rows, missing, notes = [], [], []
     past = past_members(engine, day)
+    raw, rt = past_raw(engine, day), rt_morning(engine, day)
     for target in TARGETS:
-        r = forecast_rows(h, target, day, now, notes, past if target == "load" else None)
+        load = target == "load"
+        r = forecast_rows(
+            h,
+            target,
+            day,
+            now,
+            notes,
+            past if load else None,
+            raw if load else None,
+            rt if load else None,
+        )
         (rows.extend(r) if r else missing.append(target))
     hours = len(operating_day_hours(day))
     log.info("issue %s: %d rows (%d hours), missing: %s", day, len(rows), hours, missing or "none")
