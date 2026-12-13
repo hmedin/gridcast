@@ -153,8 +153,7 @@ export function TimeChart(props: {
       step: s.kind === 'step' ? 'end' : false,
       stack: props.stacked ? 'a' : undefined,
       stackStrategy: 'samesign',
-      // stacked layers: a thin panel-coloured edge keeps a gap between neighbouring fills
-      lineStyle: props.stacked ? { color: t.panel, width: 1.5 } : { color: s.color, width: s.width ?? 2, type: s.kind === 'dash' ? [5, 4] : 'solid' },
+      lineStyle: { color: s.color, width: props.stacked ? 0 : s.width ?? 2, type: s.kind === 'dash' ? [5, 4] : 'solid' },
       itemStyle: { color: s.color, borderColor: t.panel, borderWidth: 2 },
       areaStyle: props.stacked ? { color: s.color, opacity: t.dark ? 0.72 : 0.8 } : undefined,
       emphasis: { disabled: true },
@@ -167,7 +166,7 @@ export function TimeChart(props: {
       markPoint: {
         animation: false, symbol: 'circle', symbolSize: 8,
         itemStyle: { color: t.ink, borderColor: t.panel, borderWidth: 2 },
-        label: { position: 'top', color: t.ink, fontSize: 11, fontWeight: 600, distance: 6 },
+        label: { position: 'top', color: t.ink, fontSize: 11, fontWeight: 600, distance: 8, backgroundColor: t.panel, padding: [2, 4], borderRadius: 4 },
         // a label near either edge grows inward, so it never runs over the axis labels
         data: marks.map((m) => {
           const x = Date.parse(m.x)
