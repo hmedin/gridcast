@@ -16,6 +16,10 @@ APP=/opt/gridcast/app
 sudo -u gridcast -H bash -c "export PATH=\$HOME/.local/bin:\$PATH && cd $APP && git pull --ff-only && uv sync --frozen --no-dev"
 run_as_service uv run --frozen --no-dev alembic upgrade head
 install -m 644 "$APP/deploy/gridcast-worker.service" /etc/systemd/system/gridcast-worker.service
+if [ -f /etc/systemd/system/gridcast-app.service ]; then
+    install -m 644 "$APP/deploy/gridcast-app.service" /etc/systemd/system/gridcast-app.service
+fi
 systemctl daemon-reload
 systemctl restart gridcast-worker
-systemctl --no-pager --lines=5 status gridcast-worker
+systemctl is-enabled --quiet gridcast-app 2>/dev/null && systemctl restart gridcast-app
+systemctl --no-pager --lines=3 status gridcast-worker gridcast-app 2>/dev/null || true

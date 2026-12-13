@@ -16,6 +16,14 @@ SSH key on the dev PC: `~/.ssh/gridcast-lightsail.pem`.
    ```
    The first run prints a public key and stops. Add that key to GitHub as a **read-only** deploy key (repo Settings → Deploy keys), then run setup again.
 
+## Dashboard (https://gridcast.hmedin.dev)
+Needs a Cloudflare DNS `A` record `gridcast` -> 52.203.79.120 (DNS only, grey cloud) and
+port 443 open in the Lightsail firewall. Then:
+```
+ssh -i ~/.ssh/gridcast-lightsail.pem ubuntu@52.203.79.120 "sudo bash /opt/gridcast/app/deploy/setup-web.sh"
+```
+Streamlit listens on localhost only; nginx serves it over HTTPS (certbot renews automatically).
+
 ## Updating
 ```
 ssh -i ~/.ssh/gridcast-lightsail.pem ubuntu@52.203.79.120 "sudo bash /opt/gridcast/app/deploy/update.sh"
