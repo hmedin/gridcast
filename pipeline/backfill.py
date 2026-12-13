@@ -28,13 +28,14 @@ from db.models import (
     ErcotForecastSnapshot,
     ErcotLoad,
     ErcotRenewables,
+    ErcotSpp,
     JobGap,
     WeatherForecast,
 )
 from db.session import get_engine
 from db.upsert import dedupe, upsert
+from pipeline import ercot, weather
 from pipeline import ercot_history as eh
-from pipeline import weather
 from pipeline.config import CT, TARGETS, UTC, issue_time, operating_day_hours
 from pipeline.jobs import job_run, log, setup_logging, with_retries
 
@@ -96,6 +97,43 @@ def backfill_load(engine: Engine, api, start: date, end: date) -> None:
 
 
 # --- ERCOT forecasts + renewables actuals ----------------------------------
+
+
+def in_window(rows: list[dict], start: date, end: date) -> list[dict]:
+    """Keep rows whose interval starts inside operating days [start, end)."""
+    a, b = operating_day_hours(start)[0], operating_day_hours(end)[0]
+    return [r for r in rows if a <= r["interval_start"] < b]
+
+
+def backfill_prices(engine: Engine, start: date, end: date) -> None:
+    """Real-time (15-min) and day-ahead (hourly) prices at hubs and load zones.
+
+    ERCOT's yearly files cover most of the window in one download each; days the
+    yearly file doesn't reach yet are fetched one day at a time.
+    """
+    client = ercot._client()
+    for market, yearly in (("RT", client.get_rtm_spp), ("DA", client.get_dam_spp)):
+        covered_to = start
+        for year in range(start.year, end.year + 1):
+            try:
+                rows = in_window(ercot.spp_rows(with_retries(yearly, year), market), start, end)
+            except Exception as exc:  # noqa: BLE001
+                _gap(engine, f"spp_{market} {year}", exc)
+                continue
+            with engine.begin() as conn:
+                upsert(conn, ErcotSpp, dedupe(rows, ["market", "location", "interval_start"]))
+            if rows:
+                last = max(r["interval_start"] for r in rows).astimezone(CT).date()
+                covered_to = max(covered_to, last + timedelta(days=1))
+            log.info("prices %s %s: %s rows", market, year, len(rows))
+        for d in days(covered_to, min(end, datetime.now(CT).date() + timedelta(days=1))):
+            try:
+                rows = in_window(with_retries(ercot.fetch_spp, d, market), d, d + timedelta(days=1))
+                with engine.begin() as conn:
+                    upsert(conn, ErcotSpp, dedupe(rows, ["market", "location", "interval_start"]))
+                log.info("prices %s %s: %s rows (daily)", market, d, len(rows))
+            except Exception as exc:  # noqa: BLE001
+                _gap(engine, f"spp_{market} {d}", exc)
 
 
 def snapshot_days_done(engine: Engine, start: date, end: date) -> set[date]:
@@ -280,6 +318,7 @@ def main() -> None:
     p.add_argument("--skip-load", action="store_true")
     p.add_argument("--skip-ercot", action="store_true")
     p.add_argument("--skip-hrrr", action="store_true")
+    p.add_argument("--prices", action="store_true", help="also backfill RT and DA prices")
     p.add_argument(
         "--yield-to-live",
         action="store_true",
@@ -295,6 +334,8 @@ def main() -> None:
                 backfill_load(engine, api, a.load_start, min(a.end, today))
             if not a.skip_ercot:
                 backfill_ercot(engine, api, a.start, a.end)
+        if a.prices:
+            backfill_prices(engine, a.start, a.end)
         if not a.skip_hrrr:
             backfill_hrrr(engine, a.start, a.end, a.parallel, a.yield_to_live)
 

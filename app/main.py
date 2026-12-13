@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root on the
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
-from app import charts, queries  # noqa: E402
+from app import charts, locations, queries  # noqa: E402
 from db.session import get_engine  # noqa: E402
 from model.emission_factors import KG_CO2_PER_MWH  # noqa: E402
 from pipeline.config import CT, UTC  # noqa: E402
@@ -204,10 +204,15 @@ for col, tgt in zip(c_cols, ("solar", "wind"), strict=True):
 # --- Negative prices ----------------------------------------------------------------------
 
 st.header("Negative-price hours")
-locs = q("price_locations")
+locs = locations.ordered(q("price_locations"))
 if locs:
     loc = st.selectbox(
-        "Location", locs, index=locs.index("HB_HUBAVG") if "HB_HUBAVG" in locs else 0
+        "Location",
+        locs,
+        index=locs.index(locations.DEFAULT) if locations.DEFAULT in locs else 0,
+        format_func=locations.label,
+        help="Hubs are wholesale trading points for a region; load zones are what "
+        "utilities and customers in that area pay.",
     )
     neg = q("negative_price_hours", loc, 30)
     n_cols = st.columns(2)
@@ -224,7 +229,11 @@ if locs:
                 charts.bars(d, "day", "negative_hours", T, "hours per day", "h", y_format=",.2f"),
                 use_container_width=True,
             )
-    st.caption("Price collection started 2026-12-12; history builds up from there.")
+    st.caption(
+        "Hours per day with a settlement price below $0/MWh, last 30 days. Negative "
+        "prices cluster in the West and Panhandle, where wind and solar outrun the "
+        "power lines."
+    )
 else:
     st.info("No price data yet.")
 

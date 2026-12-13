@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime
 
 import pandas as pd
 
-from pipeline.backfill import days, month_starts
+from pipeline.backfill import days, in_window, month_starts
 from pipeline.config import issue_time, operating_day_hours
 from pipeline.ercot_history import (
     day_ahead_snapshot,
@@ -111,3 +111,14 @@ def test_days_and_month_starts():
         date(2025, 12, 1),
         date(2026, 1, 1),
     ]
+
+
+def test_in_window_uses_central_operating_days_including_dst():
+    # 2026-11-01 is the 25-hour fall-back day; window [Nov 1, Nov 2) in CT.
+    hours = operating_day_hours(date(2026, 11, 1))
+    before = hours[0] - pd.Timedelta(minutes=15)
+    after = operating_day_hours(date(2026, 11, 2))[0]
+    rows = [{"interval_start": t} for t in [before, *hours, after]]
+    kept = in_window(rows, date(2026, 11, 1), date(2026, 11, 2))
+    assert len(kept) == 25
+    assert kept[0]["interval_start"] == hours[0]
