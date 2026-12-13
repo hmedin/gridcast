@@ -26,6 +26,7 @@ class History:
     zone_load: pd.DataFrame = field(default_factory=pd.DataFrame)  # hourly MW, one column per zone
     nbm: pd.DataFrame = field(default_factory=pd.DataFrame)  # NBM station rows (pipeline.nbm)
     wind_region: pd.DataFrame = field(default_factory=pd.DataFrame)  # region, actual_mw, hsl_mw
+    nbm_grid: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source nbmgrid
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -67,6 +68,12 @@ def load_history(engine: Engine, start: date, end: date) -> History:
     weather = archive.read(engine, "weather_forecast", a, b, "source = :source", source="hrrr")
     weather = _utc(
         weather.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
+        "run_time",
+        "valid_time",
+    )
+    nbm_grid = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbmgrid")
+    nbm_grid = _utc(
+        nbm_grid.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
         "run_time",
         "valid_time",
     )
@@ -129,10 +136,13 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         zone_load=zone_load,
         nbm=nbm,
         wind_region=wind_region,
+        nbm_grid=nbm_grid,
     )
 
 
-def weather_for_day(weather: pd.DataFrame, day: date) -> tuple[pd.Timestamp, pd.DataFrame] | None:
+def weather_for_day(
+    weather: pd.DataFrame, day: date, available_after: timedelta = HRRR_AVAILABLE_AFTER
+) -> tuple[pd.Timestamp, pd.DataFrame] | None:
     """The HRRR run a live forecast for ``day`` could have used, pivoted to
     index = UTC hour, columns = (variable, point).
 
@@ -140,7 +150,7 @@ def weather_for_day(weather: pd.DataFrame, day: date) -> tuple[pd.Timestamp, pd.
     every hour of the day. None if no such run is stored.
     """
     hours = operating_day_hours(day)
-    cutoff = pd.Timestamp(issue_time(day)) - HRRR_AVAILABLE_AFTER
+    cutoff = pd.Timestamp(issue_time(day)) - available_after
     w = weather[(weather["run_time"] <= cutoff) & weather["valid_time"].isin(hours)]
     if w.empty:
         return None

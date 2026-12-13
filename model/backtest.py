@@ -132,6 +132,7 @@ def main() -> None:
     p.add_argument("--zones", action="store_true", help="load as the sum of per-zone models")
     p.add_argument("--wind-regions", action="store_true", help="wind as the sum of region models")
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
+    p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
     p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
     p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
@@ -165,6 +166,8 @@ def main() -> None:
         train.HALF_LIFE_DAYS = {}
     if a.no_nbm:
         features.USE_NBM = False
+    if a.nbm_grid:
+        features.USE_NBM_GRID = True
     global USE_ZONES, USE_WIND_REGIONS
     if a.zones:
         USE_ZONES = True

@@ -246,6 +246,37 @@ def nbm_features(nbm: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.Da
     return out
 
 
+# NBM gridded forecasts (pipeline.nbm_grid) as a second model's aggregate drivers,
+# prefixed g_ (A/B with backtest --nbm-grid). The backfill stores only runs whose last
+# needed hour was posted before issue time, so no extra delay is applied here.
+USE_NBM_GRID = False
+GRID_KEEP = (
+    "t_w",
+    "td_w",
+    "cdh",
+    "hdh",
+    "ghi_mean",
+    "cc_mean",
+    "ghi_cap",
+    "cc_cap",
+    "ws_mean",
+    "ws3_mean",
+    "ws_cap",
+    "ws3_cap",
+    "wd_sin_cap",
+    "wd_cos_cap",
+)
+
+
+def grid_features(h: History, day: date, hours: pd.DatetimeIndex, weights: dict) -> pd.DataFrame:
+    picked = weather_for_day(h.nbm_grid, day, timedelta(0)) if not h.nbm_grid.empty else None
+    if picked is None:
+        return pd.DataFrame(index=hours, columns=[f"g_{c}" for c in GRID_KEEP], dtype=float)
+    base = {k: v for k, v in weights.items() if k in ("wind", "solar")}
+    g = weather_features(picked[1], base)
+    return g.reindex(columns=list(GRID_KEEP)).add_prefix("g_").set_index(hours)
+
+
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     """One row per hour of ``day``: features, the actual (``y``, NaN if not yet known),
     and ``cap`` for solar/wind. None if the day's weather run isn't stored."""
@@ -261,6 +292,8 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
             weights[f"wind_{r}"] = plant_weights(h.plants[reg == r], "wind", day)
     f = pd.concat([calendar_features(hours), weather_features(wx, weights)], axis=1)
     f["sun_elev"] = sun_elevation(hours)
+    if USE_NBM_GRID:
+        f = pd.concat([f, grid_features(h, day, hours, weights)], axis=1)
     if USE_NBM and target == "load":
         f = pd.concat([f, nbm_features(h.nbm, day, hours)], axis=1)
     y = actual_series(h, target)
