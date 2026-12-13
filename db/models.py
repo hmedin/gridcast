@@ -57,6 +57,19 @@ class ErcotLoadZone(Base):
     pulled_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
 
 
+class ErcotWeatherAssumption(Base):
+    """ERCOT's hourly temperature forecast per weather zone (NP4-722, "Weather
+    Assumptions"), one row per posting, so features can pick the newest before issue."""
+
+    __tablename__ = "ercot_weather_assumption"
+    published_at: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    zone: Mapped[str] = mapped_column(String(10), primary_key=True)
+    temp_f: Mapped[float | None] = mapped_column(Float)
+    doc_id: Mapped[int] = mapped_column(BigInteger)
+    pulled_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
 class ErcotWindRegion(Base):
     """ERCOT hourly wind actual output and HSL per geographic region (NP4-742-CD)."""
 

@@ -62,7 +62,7 @@ def test_overdue_after_cadence_plus_grace():
 class FakeWatcher(Watcher):
     def __init__(self, known: set[int]):
         self.known, self.recorded, self.gaps, self.resolved, self.fetched = known, [], [], [], []
-        self.handlers = {"wind": lambda r, p: lambda: self.fetched.append(p) or 1}
+        self.handlers = {"wind": lambda r, p, d: lambda: self.fetched.append(p) or 1}
         self.engine = None
 
     def _known(self, report):

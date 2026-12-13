@@ -67,6 +67,9 @@ REPORTS: tuple[Report, ...] = (
     Report("outages", 13103, timedelta(hours=1), timedelta(minutes=30), False, 5, "supply_outlook"),
     Report("load_hourly", 13101, timedelta(days=1), timedelta(hours=3), True, 5, "load_hourly"),
     Report("spp_da", 12331, timedelta(days=1), timedelta(hours=3), True, 5, "spp_da"),
+    Report(
+        "weather_assumptions", 12325, timedelta(days=1), timedelta(hours=3), True, 5, "wx_assume"
+    ),
 )
 
 
@@ -120,21 +123,23 @@ def is_overdue(newest: datetime | None, report: Report, now: datetime) -> bool:
 
 
 def _handlers(engine: Engine) -> dict[str, Callable[[Report, datetime], Callable[[], int]]]:
+    from pipeline import weather_assumptions
     from pipeline.ingest import _renewables_step, _writer, load_hourly_step
 
     return {
-        "load_forecast": lambda r, p: _writer(
+        "load_forecast": lambda r, p, d: _writer(
             engine, ErcotForecastLatest, ercot.fetch_load_forecast_latest
         ),
-        "solar": lambda r, p: _renewables_step(engine, "solar"),
-        "wind": lambda r, p: _renewables_step(engine, "wind"),
-        "supply_outlook": lambda r, p: _writer(
+        "solar": lambda r, p, d: _renewables_step(engine, "solar"),
+        "wind": lambda r, p, d: _renewables_step(engine, "wind"),
+        "supply_outlook": lambda r, p, d: _writer(
             engine, ErcotSupplyOutlook, ercot.fetch_supply_outlook
         ),
-        "load_hourly": lambda r, p: load_hourly_step(engine, operating_day(r, p)),
-        "spp_da": lambda r, p: _writer(
+        "load_hourly": lambda r, p, d: load_hourly_step(engine, operating_day(r, p)),
+        "spp_da": lambda r, p, d: _writer(
             engine, ErcotSpp, lambda: ercot.fetch_spp(operating_day(r, p), "DA")
         ),
+        "wx_assume": lambda r, p, d: lambda: weather_assumptions.store(engine, d, p),
     }
 
 
@@ -184,7 +189,7 @@ class Watcher:
                         JOB,
                         f"{report.name} {published:%Y-%m-%d %H:%M}Z",
                         problems,
-                        self.handlers[report.handler](report, published),
+                        self.handlers[report.handler](report, published, doc_id),
                     )
                     self._record(
                         report,
