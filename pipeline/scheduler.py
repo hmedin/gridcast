@@ -14,7 +14,7 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from db.session import get_engine
-from pipeline import ingest, weather_job
+from pipeline import ingest, postings, weather_job
 from pipeline.config import CT
 from pipeline.jobs import setup_logging
 
@@ -31,6 +31,13 @@ def build_scheduler() -> BlockingScheduler:
         lambda: ingest.run_5min(engine),
         CronTrigger(minute="*/5", second=30, timezone=CT),
         id="ingest_5min",
+    )
+    watcher = postings.Watcher(engine)
+    sched.add_job(
+        watcher.tick,
+        CronTrigger(minute="*", second=10, timezone=CT),
+        id="postings",
+        misfire_grace_time=30,
     )
     sched.add_job(
         lambda: ingest.run_hourly(engine),

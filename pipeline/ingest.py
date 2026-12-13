@@ -3,8 +3,9 @@
     uv run python -m pipeline.ingest            # the 5-minute job
     uv run python -m pipeline.ingest --hourly   # hourly settled load + day-ahead prices
 
-5-minute: real-time load, fuel mix, real-time prices, solar/wind actuals + HSL
-(curtailment), ERCOT's latest load/solar/wind forecasts, and reserves (PRC) + frequency.
+5-minute: real-time load, fuel mix, real-time prices, and reserves (PRC) + frequency.
+ERCOT's posted reports (load/solar/wind forecasts, solar/wind actuals + HSL, outages,
+hourly load, day-ahead prices) are fetched by pipeline.postings as soon as they post.
 Hourly: ERCOT's hourly actual load (used for grading) and day-ahead prices, which
 only change once a day, so polling them every 5 minutes would be wasted work.
 """
@@ -91,27 +92,12 @@ def run_5min(engine: Engine, now_utc: datetime | None = None) -> None:
             ),
         )
 
-        for target in ("solar", "wind"):
-            run_step(
-                engine,
-                "ingest_5min",
-                f"{target}_latest",
-                problems,
-                _renewables_step(engine, target),
-            )
         run_step(
             engine,
             "ingest_5min",
             "grid_conditions",
             problems,
             _writer(engine, ErcotGridConditions, ercot.fetch_grid_conditions),
-        )
-        run_step(
-            engine,
-            "ingest_5min",
-            "load_forecast_latest",
-            problems,
-            _writer(engine, ErcotForecastLatest, ercot.fetch_load_forecast_latest),
         )
 
 

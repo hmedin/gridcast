@@ -252,6 +252,19 @@ class Grade(Base):
 # --- Job bookkeeping -------------------------------------------------------
 
 
+class ErcotPosting(Base):
+    """Every ERCOT posting the postings watcher has seen, and what it did with it."""
+
+    __tablename__ = "ercot_posting"
+    report: Mapped[str] = mapped_column(String(32), primary_key=True)
+    doc_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    published_at: Mapped[datetime] = mapped_column(TZ)
+    seen_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    status: Mapped[str] = mapped_column(String(12))  # fetched | failed | superseded | baseline
+
+    __table_args__ = (Index("ix_ercot_posting_report_published", "report", "published_at"),)
+
+
 class JobRun(Base):
     """One row per job run; the dashboard uses it to warn when data is stale."""
 
