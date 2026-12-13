@@ -87,6 +87,8 @@ def scorecard(days: int = Query(30, ge=7, le=90)) -> dict:
             queries.ercot_daily_error(e, t, start, end, "potential") if pot else None,
             graded_p if pot else None,
             queries.issued_days(e, t, start, end),
+            first_issued=queries.first_issued_day(e, t),
+            window_start=start,
         )
 
     return {"days": days, "targets": [entry(t) for t in service.TARGETS]}

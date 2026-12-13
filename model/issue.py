@@ -41,6 +41,11 @@ class Refused(Exception):
     """The forecast can't be issued (already issued, or past issue time)."""
 
 
+class TooLate(Exception):
+    """A try finished after issue time: nothing stored. Recorded as a problem (unlike
+    Refused) so a day lost this way shows on the status page."""
+
+
 def tomorrow(now: datetime) -> date:
     return now.astimezone(CT).date() + timedelta(days=1)
 
@@ -224,7 +229,7 @@ def issue(
         )
         return 0
     if datetime.now(UTC) >= issue_time(day):  # training took us past the deadline
-        raise Refused(f"{day}: finished after issue time, nothing stored")
+        raise TooLate(f"{day}: finished after issue time, nothing stored")
     if rows:
         with engine.begin() as conn:  # one transaction; the unique key rejects a second issue
             conn.execute(insert(Forecast), rows)
@@ -274,6 +279,38 @@ def snapshot_rows(latest: pd.DataFrame, day: date, now: datetime) -> list[dict]:
     return out
 
 
+REPORT_OF = {"load": "load_forecast", "solar": "solar", "wind": "wind"}
+STALE_SLACK = pd.Timedelta(minutes=15)
+
+
+def stale_targets(rows: list[dict], newest: dict[str, pd.Timestamp]) -> list[str]:
+    """Targets whose live snapshot is older than ERCOT's newest posting before issue
+    time (seen by the postings watcher): the latest table missed that posting, so the
+    snapshot would hold an older, likely worse, ERCOT forecast."""
+    got: dict[str, pd.Timestamp] = {}
+    for r in rows:
+        got[r["target"]] = pd.Timestamp(r["published_at"])
+    return sorted(
+        t
+        for t, p in got.items()
+        if (n := newest.get(REPORT_OF.get(t, t))) is not None and p < pd.Timestamp(n) - STALE_SLACK
+    )
+
+
+def newest_postings(engine: Engine, cutoff: datetime) -> dict[str, pd.Timestamp]:
+    with engine.connect() as conn:
+        df = pd.read_sql(
+            text(
+                "SELECT report, MAX(published_at) AS p FROM ercot_posting "
+                "WHERE published_at < :c AND report IN ('load_forecast', 'solar', 'wind') "
+                "GROUP BY report"
+            ),
+            conn,
+            params={"c": cutoff},
+        )
+    return {r.report: pd.Timestamp(r.p) for r in df.itertuples() if pd.notna(r.p)}
+
+
 def archive_snapshot_rows(day: date, targets: list[str], now: datetime) -> list[dict]:
     """Fallback: rebuild the newest-before-issue posting from ERCOT's API archive
     (the same rule the backfill uses), for targets the live table no longer holds."""
@@ -312,6 +349,14 @@ def snapshot(engine: Engine, day: date | None = None, now: datetime | None = Non
     for c in ("interval_start", "published_at"):
         latest[c] = pd.to_datetime(latest[c], utc=True)
     rows = snapshot_rows(latest, day, now)
+    try:
+        stale = stale_targets(rows, newest_postings(engine, issue_time(day)))
+    except Exception as exc:  # noqa: BLE001 - the check is a safeguard, not a requirement
+        log.warning("snapshot %s: posting check failed: %s", day, exc)
+        stale = []
+    if stale:
+        log.warning("snapshot %s: live table missed the newest posting for %s", day, stale)
+        rows = [r for r in rows if r["target"] not in stale]
     missing = sorted(set(TARGETS) - {r["target"] for r in rows})
     if missing:  # the job ran after ERCOT's next posting replaced the latest table
         rows += archive_snapshot_rows(day, missing, now)

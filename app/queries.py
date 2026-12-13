@@ -137,6 +137,17 @@ def issued_days(engine: Engine, target: str, start_day: date, end_day: date) -> 
     return {pd.Timestamp(d).date() for d in df["operating_day"]}
 
 
+def first_issued_day(engine: Engine, target: str) -> date | None:
+    """Our first-ever locked forecast day for ``target`` (missed days count from here)."""
+    df = _df(
+        engine,
+        "SELECT MIN(operating_day) AS d FROM forecast WHERE target = :t AND model = 'gridcast'",
+        t=target,
+    )
+    d = df["d"].iloc[0] if len(df) else None
+    return None if d is None or pd.isna(d) else pd.Timestamp(d).date()
+
+
 def ercot_daily_error(
     engine: Engine, target: str, start_day: date, end_day: date, basis: str = "output"
 ) -> pd.DataFrame:

@@ -86,6 +86,22 @@ def fetch_hrrr_run(engine: Engine, run: datetime, fxx: list[int]) -> int:
 def run(engine: Engine, now_utc: datetime | None = None, skip_hrrr: bool = False) -> None:
     now_utc = now_utc or datetime.now(UTC)
     with job_run(engine, JOB) as problems:
+        # HRRR first: it feeds the 9:40 issue; NWS forecasts and observations can wait.
+        if not skip_hrrr:
+            for run_time, fxx in hrrr_runs_to_fetch(now_utc, stored_hrrr_runs(engine)):
+                # Runs finish over ~2 hours; wait until the last hour we need is posted.
+                if not weather.hrrr_available(run_time, fxx[-1]):
+                    log.info("HRRR %s: f%02d not posted yet, skipping", run_time, fxx[-1])
+                    continue
+                log.info("HRRR %s: fetching f%02d-f%02d", run_time, fxx[0], fxx[-1])
+                run_step(
+                    engine,
+                    JOB,
+                    f"hrrr {run_time:%Y-%m-%d %HZ}",
+                    problems,
+                    lambda r=run_time, f=fxx: fetch_hrrr_run(engine, r, f),
+                )
+
         nws_rows: list[dict] = []
         for p in POINTS:
             try:
@@ -113,21 +129,6 @@ def run(engine: Engine, now_utc: datetime | None = None, skip_hrrr: bool = False
             problems,
             lambda: _write(engine, WeatherObs, obs_rows, ["station", "obs_time"]),
         )
-
-        if not skip_hrrr:
-            for run_time, fxx in hrrr_runs_to_fetch(now_utc, stored_hrrr_runs(engine)):
-                # Runs finish over ~2 hours; wait until the last hour we need is posted.
-                if not weather.hrrr_available(run_time, fxx[-1]):
-                    log.info("HRRR %s: f%02d not posted yet, skipping", run_time, fxx[-1])
-                    continue
-                log.info("HRRR %s: fetching f%02d-f%02d", run_time, fxx[0], fxx[-1])
-                run_step(
-                    engine,
-                    JOB,
-                    f"hrrr {run_time:%Y-%m-%d %HZ}",
-                    problems,
-                    lambda r=run_time, f=fxx: fetch_hrrr_run(engine, r, f),
-                )
 
         with engine.begin() as conn:
             pruned = conn.execute(PRUNE_NWS_SQL).rowcount

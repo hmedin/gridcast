@@ -87,6 +87,8 @@ def _window(
     graded: pd.DataFrame,
     issued: set | None = None,
     min_days: int = MIN_DAYS,
+    first_issued: date | None = None,
+    window_start: date | None = None,
 ) -> dict:
     """Ours vs ERCOT day-ahead, averaged over the SAME days and hours.
 
@@ -113,8 +115,16 @@ def _window(
     if not len(shared):
         return out
     o, e = float(ours[shared].mean()), float(theirs[shared].mean())
-    first = min(issued) if issued else min(shared)
+    first = first_issued or (min(issued) if issued else min(shared))
     eligible = {d for d in ercot_err.get("operating_day", []) if d >= first}
+    if first_issued is not None:
+        # every calendar day from our first-ever forecast (or the window start) through
+        # the newest scored day, so a day with no ERCOT snapshot still counts as missed
+        last = max([*eligible, *shared])
+        d = max(first_issued, window_start or first_issued)
+        while d <= last:
+            eligible.add(d)
+            d += timedelta(days=1)
     missed = len(eligible - (issued if issued is not None else set(ours.index)))
     verdict = "lose" if missed or o > e else "win"
     if not missed and len(shared) < min_days:
@@ -149,6 +159,8 @@ def scorecard_entry(
     ercot_err_potential: pd.DataFrame | None = None,
     graded_potential: pd.DataFrame | None = None,
     issued: set | None = None,
+    first_issued: date | None = None,
+    window_start: date | None = None,
 ) -> dict:
     """Rolling-window averages of daily error: ERCOT day-ahead vs ours.
 
@@ -158,7 +170,9 @@ def scorecard_entry(
         "target": target,
         "metric": "MAPE" if target == "load" else "MAE",
         "unit": "%" if target == "load" else "MW",
-        **_window(target, ercot_err, graded, issued),
+        **_window(
+            target, ercot_err, graded, issued, first_issued=first_issued, window_start=window_start
+        ),
         "potential": None,
     }
     if target != "load" and ercot_err_potential is not None:
@@ -167,6 +181,8 @@ def scorecard_entry(
             ercot_err_potential,
             graded_potential if graded_potential is not None else graded.iloc[0:0],
             issued,
+            first_issued=first_issued,
+            window_start=window_start,
         )
         out["output_verdict"] = out["verdict"]
         out["verdict"] = combined_verdict(out["verdict"], out["potential"]["verdict"])

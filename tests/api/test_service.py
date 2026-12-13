@@ -72,6 +72,32 @@ def test_a_missed_day_counts_as_a_loss():
     assert e["missed_days"] == 1 and e["verdict"] == "lose"
 
 
+def test_missed_days_at_the_window_start_still_count():
+    # live since before this window; we skipped its first two days, 28 shared days remain
+    ercot = pd.DataFrame({"operating_day": DAYS, "mape": [2.0] * 30})
+    graded = _graded(DAYS[2:], [1.0] * 28, [2.0] * 28)
+    e = service.scorecard_entry(
+        "load",
+        ercot,
+        graded,
+        issued=set(DAYS[2:]),
+        first_issued=DAYS[0] - timedelta(days=40),
+        window_start=DAYS[0],
+    )
+    assert e["missed_days"] == 2 and e["verdict"] == "lose"
+
+
+def test_a_day_with_no_ercot_snapshot_is_still_missed():
+    # server down 9:40-10:02 on DAYS[5]: no forecast and no ERCOT snapshot either
+    kept = [d for d in DAYS if d != DAYS[5]]
+    ercot = pd.DataFrame({"operating_day": kept, "mape": [2.0] * 29})
+    graded = _graded(kept, [1.0] * 29, [2.0] * 29)
+    e = service.scorecard_entry(
+        "load", ercot, graded, issued=set(kept), first_issued=DAYS[0], window_start=DAYS[0]
+    )
+    assert e["missed_days"] == 1 and e["verdict"] == "lose"
+
+
 def test_days_before_going_live_are_not_missed_days():
     ercot = pd.DataFrame({"operating_day": DAYS, "mape": [2.0] * 30})
     graded = _graded(DAYS[10:], [1.0] * 20, [2.0] * 20)

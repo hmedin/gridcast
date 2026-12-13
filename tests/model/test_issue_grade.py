@@ -154,3 +154,39 @@ def test_issue_try_skips_while_another_runs(monkeypatch):
         issue_mod._ISSUE_LOCK.release()
     issue_mod.run_job("e2")
     assert calls == ["e2"]
+
+
+def test_stale_snapshot_targets_are_flagged():
+    from model.issue import stale_targets
+
+    t = pd.Timestamp("2026-12-14 15:55", tz="UTC")
+    rows = [
+        {"target": "solar", "published_at": t},
+        {"target": "wind", "published_at": t - pd.Timedelta(hours=1)},  # missed 9:55
+        {"target": "load", "published_at": t - pd.Timedelta(minutes=25)},
+    ]
+    newest = {"solar": t, "wind": t, "load_forecast": t - pd.Timedelta(minutes=25)}
+    assert stale_targets(rows, newest) == ["wind"]
+    assert stale_targets(rows, {}) == []
+
+
+def test_a_try_past_the_deadline_is_recorded_as_a_problem(monkeypatch):
+    from model import issue as issue_mod
+
+    seen = {}
+
+    class Ctx:
+        def __enter__(self):
+            seen["problems"] = []
+            return seen["problems"]
+
+        def __exit__(self, *a):
+            return False
+
+    def late(engine):
+        raise issue_mod.TooLate("2026-12-15: finished after issue time, nothing stored")
+
+    monkeypatch.setattr(issue_mod, "job_run", lambda engine, name: Ctx())
+    monkeypatch.setattr(issue_mod, "issue", late)
+    issue_mod.run_job(None)
+    assert seen["problems"] and "TooLate" in seen["problems"][0]
