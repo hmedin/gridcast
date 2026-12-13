@@ -296,6 +296,47 @@ def grid_features(
     return g
 
 
+# Heat build-up for load (backtest --heat): off until a backtest shows it helps.
+USE_HEAT = False
+
+
+def heat_index_c(t_c: pd.Series, td_c: pd.Series) -> pd.Series:
+    """NWS heat index (Rothfusz, with the simple formula below 80 F), in C."""
+    rh = 100 * np.exp(17.625 * td_c / (243.04 + td_c)) / np.exp(17.625 * t_c / (243.04 + t_c))
+    t = t_c * 9 / 5 + 32
+    simple = 0.5 * (t + 61.0 + (t - 68.0) * 1.2 + rh * 0.094)
+    full = (
+        -42.379
+        + 2.04901523 * t
+        + 10.14333127 * rh
+        - 0.22475541 * t * rh
+        - 6.83783e-3 * t**2
+        - 5.481717e-2 * rh**2
+        + 1.22874e-3 * t**2 * rh
+        + 8.5282e-4 * t * rh**2
+        - 1.99e-6 * t**2 * rh**2
+    )
+    hi = np.where((simple + t) / 2 >= 80, full, simple)
+    return pd.Series((hi - 32) * 5 / 9, index=t_c.index)
+
+
+def heat_features(
+    weather: pd.DataFrame, run: pd.Timestamp, hours: pd.DatetimeIndex
+) -> pd.DataFrame:
+    """Previous-24h mean load-weighted temperature, from the same forecast run the day
+    uses (published before issue time, so no leakage), and the heat index."""
+    span = pd.date_range(hours[0] - pd.Timedelta(hours=24), hours[-1], freq="h")
+    w = weather[(weather["run_time"] == run) & weather["valid_time"].isin(span)]
+    piv = w.pivot_table(index="valid_time", columns="point", values=["temp_c", "dewpoint_c"])
+    piv = piv.reindex(span)
+    t = weighted_load_temp(piv, "temp_c")
+    td = weighted_load_temp(piv, "dewpoint_c")
+    out = pd.DataFrame(index=hours)
+    out["t_prev24"] = t.rolling(24, min_periods=12).mean().shift(1).reindex(hours)
+    out["heat_idx"] = heat_index_c(t, td).reindex(hours)
+    return out
+
+
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     """One row per hour of ``day``: features, the actual (``y``, NaN if not yet known),
     and ``cap`` for solar/wind. None if the day's weather run isn't stored."""
@@ -311,6 +352,8 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
             weights[f"wind_{r}"] = plant_weights(h.plants[reg == r], "wind", day)
     f = pd.concat([calendar_features(hours), weather_features(wx, weights)], axis=1)
     f["sun_elev"] = sun_elevation(hours)
+    if USE_HEAT and target == "load":
+        f = pd.concat([f, heat_features(h.weather, run, hours)], axis=1)
     if USE_NBM_GRID:
         f = pd.concat([f, grid_features(h.nbm_grid, day, hours, weights, "g_")], axis=1)
     if USE_ECMWF:

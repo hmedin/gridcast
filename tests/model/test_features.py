@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from model import baselines, train
 from model.data import WEATHER_VARS, History, weather_for_day
@@ -327,3 +328,48 @@ def test_weather_for_day_keeps_a_variable_that_is_empty_at_one_point():
     _, piv = weather_for_day(pd.DataFrame(rows), day, pd.Timedelta(0))
     assert ("cloud_pct", "b") in piv.columns and piv[("cloud_pct", "b")].isna().all()
     assert len(piv) == len(hours)
+
+
+def test_heat_index_matches_nws_examples():
+    from model.features import heat_index_c
+
+    # NWS table: 96 F with dewpoint ~75 F (about 50% RH) -> heat index ~108 F
+    t = pd.Series([(96 - 32) * 5 / 9])
+    td = pd.Series([(75.3 - 32) * 5 / 9])
+    assert heat_index_c(t, td).iloc[0] * 9 / 5 + 32 == pytest.approx(108, abs=1.5)
+    # mild air: heat index stays close to the temperature
+    assert heat_index_c(pd.Series([20.0]), pd.Series([10.0])).iloc[0] == pytest.approx(20, abs=1.5)
+
+
+def test_heat_features_use_only_the_days_run_and_look_back_24h():
+    from model.features import heat_features
+    from pipeline.config import POINTS
+
+    day = date(2026, 7, 15)
+    hours = operating_day_hours(day)
+    run = hours[0] - pd.Timedelta(hours=23)
+    span = pd.date_range(hours[0] - pd.Timedelta(hours=24), hours[-1], freq="h")
+    rows = []
+    for p in (q for q in POINTS if q.role == "load"):
+        for k, t in enumerate(span):
+            rows.append(
+                {
+                    "run_time": run,
+                    "point": p.name,
+                    "valid_time": t,
+                    "temp_c": 20.0 + (k >= 24) * 10,
+                    "dewpoint_c": 10.0,
+                }
+            )
+            rows.append(
+                {
+                    "run_time": run - pd.Timedelta(hours=6),
+                    "point": p.name,
+                    "valid_time": t,
+                    "temp_c": 99.0,
+                    "dewpoint_c": 10.0,
+                }
+            )
+    f = heat_features(pd.DataFrame(rows), run, hours)
+    assert f["t_prev24"].iloc[0] == pytest.approx(20.0)  # the 24 hours before the day
+    assert f["t_prev24"].max() < 99  # never the other run

@@ -137,6 +137,7 @@ def main() -> None:
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
+    p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
         "--ecmwf-open", action="store_true", help="add ECMWF open-data wind drivers (e_*)"
     )
@@ -156,6 +157,8 @@ def main() -> None:
     if a.nbm_grid:
         features.USE_NBM_GRID = True
         model_data.EXTRA_SOURCES.add("nbmgrid")
+    if a.heat:
+        features.USE_HEAT = True
     if a.ecmwf or a.ecmwf_open:
         features.USE_ECMWF = True
         model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"

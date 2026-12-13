@@ -54,6 +54,7 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
     morning = [c for c in ("y_morn_mean", "y_morn_last") if c in columns]
     if target == "load":
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
+        weather += pref("heat_")  # with t_prev24 (via "t_"), only when features.USE_HEAT
         weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
         return CALENDAR + weather + lags
     if target == "solar":
