@@ -1,0 +1,146 @@
+"""JSON API for the React dashboard.
+
+    uv run uvicorn api.main:app --port 8000
+
+Every endpoint is read-only and cached for five minutes (the data changes every
+five minutes at most). nginx serves it under /api on the dashboard's domain.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from functools import wraps
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Query
+
+from api import service
+from app import queries
+from db.session import get_engine
+from model.emission_factors import KG_CO2_PER_MWH
+from pipeline.config import CT, UTC
+
+TTL_SECONDS = 300
+Target = Literal["load", "solar", "wind"]
+
+app = FastAPI(title="gridcast API", docs_url="/api/docs", openapi_url="/api/openapi.json")
+_engine = None
+_cache: dict[tuple, tuple[float, object]] = {}
+
+
+def engine():
+    global _engine
+    if _engine is None:
+        _engine = get_engine()
+    return _engine
+
+
+def cached(fn: Callable) -> Callable:
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        key = (fn.__name__, args, tuple(sorted(kwargs.items())))
+        hit = _cache.get(key)
+        if hit and time.monotonic() - hit[0] < TTL_SECONDS:
+            return hit[1]
+        value = fn(*args, **kwargs)
+        _cache[key] = (time.monotonic(), value)
+        return value
+
+    return wrapper
+
+
+def today() -> date:
+    return datetime.now(CT).date()
+
+
+@app.get("/api/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.get("/api/status")
+@cached
+def status() -> dict:
+    e = engine()
+    return service.status(queries.freshness(e), queries.open_gaps(e), datetime.now(UTC))
+
+
+@app.get("/api/scorecard")
+@cached
+def scorecard(days: int = Query(30, ge=7, le=90)) -> dict:
+    e, end = engine(), today()
+    start = end - timedelta(days=days)
+    graded = queries.grades(e, start, end)
+    return {
+        "days": days,
+        "targets": [
+            service.scorecard_entry(t, queries.ercot_daily_error(e, t, start, end), graded)
+            for t in service.TARGETS
+        ],
+    }
+
+
+@app.get("/api/daily-error")
+@cached
+def daily_error(target: Target = "load", days: int = Query(90, ge=7, le=400)) -> dict:
+    e, end = engine(), today()
+    start = end - timedelta(days=days)
+    rows = service.daily_error(
+        target, queries.ercot_daily_error(e, target, start, end), queries.grades(e, start, end)
+    )
+    return {"target": target, "unit": "%" if target == "load" else "MW", "rows": rows}
+
+
+@app.get("/api/forecast")
+@cached
+def forecast(target: Target = "load", day: date | None = None) -> dict:
+    d = day or today() - timedelta(days=1)
+    if d > today() + timedelta(days=1):
+        raise HTTPException(400, "no forecasts beyond tomorrow")
+    return {
+        "target": target,
+        "day": d.isoformat(),
+        "rows": service.forecast_day(queries.forecast_vs_actual(engine(), target, d)),
+    }
+
+
+@app.get("/api/curtailment")
+@cached
+def curtailment(days: int = Query(90, ge=7, le=400)) -> dict:
+    return service.curtailment(queries.curtailment_daily(engine(), days), today())
+
+
+@app.get("/api/prices/locations")
+@cached
+def price_locations() -> dict:
+    return service.price_locations(queries.price_locations(engine()))
+
+
+@app.get("/api/prices/negative")
+@cached
+def negative_prices(location: str = "HB_HUBAVG", days: int = Query(30, ge=7, le=400)) -> dict:
+    if location not in queries.price_locations(engine()):
+        raise HTTPException(404, "unknown location")
+    return service.negative_prices(queries.negative_price_hours(engine(), location, days))
+
+
+@app.get("/api/carbon/days")
+@cached
+def carbon_days() -> list[str]:
+    return [d.isoformat() for d in queries.fuel_mix_days(engine())]
+
+
+@app.get("/api/carbon")
+@cached
+def carbon(day: date | None = None) -> dict:
+    d = day or today()
+    out = service.carbon(queries.carbon_by_hour(engine(), d))
+    out["day"] = d.isoformat()
+    return out
+
+
+@app.get("/api/emission-factors")
+def emission_factors() -> dict:
+    return {"kg_co2_per_mwh": KG_CO2_PER_MWH}

@@ -31,10 +31,16 @@ dependencies = [
     "streamlit>=1.36",
     "plotly>=5.20",
     "openpyxl>=3.1", # reads ERCOT's yearly fuel-mix spreadsheet (history for the EV panel)
+    "fastapi>=0.115",  # JSON API for the React dashboard (reuses app/queries.py)
+    "uvicorn>=0.30",  # serves the API behind nginx
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8",
+    "ruff>=0.5",
+]
 
 [tool.uv]
 package = false
