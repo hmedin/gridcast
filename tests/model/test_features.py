@@ -383,3 +383,24 @@ def test_bias_line_recovers_a_level_dependent_miss():
     a, b = bias_line(pred, actual)
     assert a == pytest.approx(0.02) and b == pytest.approx(0.1)
     assert bias_line(pred[:10], actual[:10]) == (0.0, 0.0)  # too few hours: no correction
+
+
+def test_region_frame_scales_by_recent_actual_when_hsl_is_missing():
+    from model.wind_regions import region_frame
+
+    day = date(2026, 7, 15)
+    hours = operating_day_hours(day)
+    past = pd.date_range(hours[0] - pd.Timedelta(days=20), hours[-1], freq="h")
+    wr = pd.DataFrame(
+        {
+            "interval_start": past,
+            "region": "WEST",
+            "actual_mw": np.where(
+                past < pd.Timestamp(issue_time(day)) - pd.Timedelta(hours=2), 500.0, 9999.0
+            ),
+            "hsl_mw": np.nan,
+        }
+    )
+    state = pd.DataFrame({"day": day}, index=hours)
+    f = region_frame(state, wr, "WEST")
+    assert f["rcap"].iloc[0] == pytest.approx(500.0)  # not the hours after issue time

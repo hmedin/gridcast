@@ -34,7 +34,10 @@ def region_frame(state: pd.DataFrame, wr: pd.DataFrame, region: str) -> pd.DataF
     )
     y = g["actual_mw"] if "actual_mw" in g else pd.Series(dtype=float)
     hsl = g["hsl_mw"] if "hsl_mw" in g else pd.Series(dtype=float)
-    caps = {d: region_capacity(hsl, d) for d in f["day"].unique()}
+    # capacity scale: HSL when stored, else the region's highest actual output in the
+    # same 30-day window before issue time (both known at issue time)
+    scale = hsl if hsl.notna().any() else y
+    caps = {d: region_capacity(scale, d) for d in f["day"].unique()}
     f["rcap"] = f["day"].map(caps).astype(float)
     idx = f.index
     f["y"] = y.reindex(idx).to_numpy()

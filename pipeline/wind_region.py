@@ -33,7 +33,9 @@ def region_rows(df: pd.DataFrame, day: date) -> list[dict]:
     starts = pd.to_datetime(df["Interval Start"], utc=True)
     rows = []
     for region in REGIONS:
-        gen, hsl = f"GEN {region}", f"HSL {region}"
+        gen = f"GEN {region}"
+        # the regional columns are "COP HSL <region>" (plant operating plans); no plain HSL
+        hsl = next((c for c in (f"HSL {region}", f"COP HSL {region}") if c in df), "")
         if gen not in df:
             continue
         for t, g, h in zip(
