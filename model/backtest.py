@@ -138,9 +138,15 @@ def main() -> None:
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
+    p.add_argument(
+        "--balance", action="store_true", help="solar/wind: the other source's and demand drivers"
+    )
     p.add_argument("--no-ecmwf", action="store_true", help="drop ECMWF wind (as lgbm-v2)")
     p.add_argument(
         "--no-wind-regions", action="store_true", help="statewide wind model (as lgbm-v2)"
+    )
+    p.add_argument(
+        "--region-hsl", action="store_true", help="regional capacity from ERCOT's COP HSL"
     )
     p.add_argument(
         "--bias-correct", action="store_true", help="correct the target by its held-out bias"
@@ -166,6 +172,8 @@ def main() -> None:
         model_data.EXTRA_SOURCES.add("nbmgrid")
     if a.heat:
         features.USE_HEAT = True
+    if a.balance:
+        train.USE_BALANCE = True
     if a.bias_correct:
         train.BIAS_CORRECT.add(a.target)
     if a.no_ecmwf:
@@ -173,6 +181,8 @@ def main() -> None:
         model_data.EXTRA_SOURCES.discard("ecmwf")
     if a.no_wind_regions:
         features.USE_WIND_REGIONS = False
+    if a.region_hsl:
+        wind_regions.USE_REGION_HSL = True
     if a.ecmwf:
         features.ECMWF_TARGETS = {"load", "solar", "wind"}
     if a.ecmwf or a.ecmwf_open:

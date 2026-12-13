@@ -35,9 +35,9 @@ def region_frame(state: pd.DataFrame, wr: pd.DataFrame, region: str) -> pd.DataF
     )
     y = g["actual_mw"] if "actual_mw" in g else pd.Series(dtype=float)
     hsl = g["hsl_mw"] if "hsl_mw" in g else pd.Series(dtype=float)
-    # capacity scale: the region's highest actual output in the 30 days before issue
-    # time. Regional HSL (COP HSL) is stored only from 2026-12-13, so using it would put
-    # older days on a different scale; switch once the history has it.
+    # capacity scale: the region's highest actual output (or, with USE_REGION_HSL,
+    # ERCOT's COP HSL) in the 30 days before issue time. COP HSL history is complete
+    # from 2024-11 (refetched 2026-12-13); backtest --region-hsl compares the two.
     scale = hsl if USE_REGION_HSL else y
     caps = {d: region_capacity(scale, d) for d in f["day"].unique()}
     f["rcap"] = f["day"].map(caps).astype(float)

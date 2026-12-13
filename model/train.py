@@ -43,6 +43,11 @@ LOAD_TARGET = "mw"
 RANGE_QUANTILES = (0.1, 0.9)
 RANGE_ROUNDS = 300
 TRAIN_WINDOW = timedelta(days=365)
+# Grid balance: give solar the wind and demand drivers, and wind the sun and demand
+# drivers, so each model can tell when supply will outrun demand (curtailment).
+# Only our own weather forecasts, nothing from ERCOT. Backtest switch --balance.
+USE_BALANCE = False
+BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 VERSION = "lgbm-v3"  # v3: ECMWF wind + regional wind models (2026-12-13); v2: NBM for load
 
 
@@ -58,21 +63,28 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
         return CALENDAR + weather + lags
     if target == "solar":
-        return (
+        cols = (
             ["hour", "doy_sin", "doy_cos", "sun_elev"]
             + pref("ghi_", "cc_", "g_ghi", "g_cc", "e_ghi", "e_cc")
             + lags
             + morning
         )
-    return (
-        ["hour", "doy_sin", "doy_cos"]
-        + [c for c in pref("ws_", "wd_") if "_cap_" not in c]  # per-region: region models only
-        + ["ws3_mean"]
-        + [c for c in ("ws3_cap",) if c in columns]
-        + pref("g_ws", "g_wd", "e_ws", "e_wd")
-        + lags
-        + morning
-    )
+        other = ["ws3_cap", "ws3_mean"]
+    else:
+        cols = (
+            ["hour", "doy_sin", "doy_cos"]
+            + [c for c in pref("ws_", "wd_") if "_cap_" not in c]  # per-region: region models only
+            + ["ws3_mean"]
+            + [c for c in ("ws3_cap",) if c in columns]
+            + pref("g_ws", "g_wd", "e_ws", "e_wd")
+            + lags
+            + morning
+        )
+        other = ["ghi_cap", "ghi_mean"]
+    if USE_BALANCE:
+        extra = [c for c in other + BALANCE_LOAD if c in columns and c not in cols]
+        cols += list(dict.fromkeys(extra))
+    return cols
 
 
 def with_target(df: pd.DataFrame, target: str) -> pd.DataFrame:

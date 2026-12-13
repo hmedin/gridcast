@@ -127,3 +127,19 @@ leakage in the live forecasts and a few small backtest-only leaks, all fixed:
 
 Effect after the fixes (full year): solar 1,187 -> 1,184 MW, wind 2,058 -> 2,064 MW.
 The headline table above uses the fixed numbers.
+
+## Regional wind capacity from ERCOT's COP HSL (2026-12-13)
+
+Each regional wind model is scaled by capacity. v3 uses the region's highest actual
+output over the previous 30 days; this run used ERCOT's regional COP HSL instead
+(history refetched back to 2024-11, complete for all 5 regions).
+
+| Wind, 2026-01-01..12-11 | MAE (delivered) | MAE (could have produced) |
+|---|---|---|
+| v3 (recent peak output) | 1,754 MW | 2,270 MW |
+| COP HSL capacity | 1,778 MW | 2,295 MW |
+| ERCOT day-ahead | 1,776 MW | 1,540 MW |
+
+Worse on both scores: +24 MW delivered (95% interval +4 to +42). Not adopted;
+`--region-hsl` stays available. Backtest numbers are optimistic (choices tuned on
+this period).
