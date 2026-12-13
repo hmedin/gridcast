@@ -43,9 +43,9 @@ def _utc(df: pd.DataFrame, *cols: str) -> pd.DataFrame:
 
 # Experimental weather sources, loaded only when a backtest switch asks for them
 # (they're large; the live issue on the small server must not pull them).
-EXTRA_SOURCES: set[str] = set()  # subset of {"nbmgrid", "ecmwf_om", "ecmwf"}
+EXTRA_SOURCES: set[str] = {"ecmwf"}  # subset of {"nbmgrid", "ecmwf_om", "ecmwf"}; v3 uses ecmwf
 # which ECMWF copy fills History.ecmwf: "ecmwf_om" (Open-Meteo screen) or "ecmwf" (open data)
-ECMWF_SOURCE = "ecmwf_om"
+ECMWF_SOURCE = "ecmwf"
 
 
 def _extra(engine: Engine, source: str, a, b) -> pd.DataFrame:

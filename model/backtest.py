@@ -47,7 +47,7 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
             zmodels = zones.fit(tr, h.zone_load) if target == "load" and USE_ZONES else None
             rmodels = (
                 wind_regions.fit(tr, h.wind_region)
-                if target == "wind" and USE_WIND_REGIONS
+                if target == "wind" and features.USE_WIND_REGIONS
                 else None
             )
         res = pd.DataFrame(index=test.index)
@@ -138,6 +138,10 @@ def main() -> None:
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
+    p.add_argument("--no-ecmwf", action="store_true", help="drop ECMWF wind (as lgbm-v2)")
+    p.add_argument(
+        "--no-wind-regions", action="store_true", help="statewide wind model (as lgbm-v2)"
+    )
     p.add_argument(
         "--bias-correct", action="store_true", help="correct the target by its held-out bias"
     )
@@ -164,6 +168,13 @@ def main() -> None:
         features.USE_HEAT = True
     if a.bias_correct:
         train.BIAS_CORRECT.add(a.target)
+    if a.no_ecmwf:
+        features.USE_ECMWF = False
+        model_data.EXTRA_SOURCES.discard("ecmwf")
+    if a.no_wind_regions:
+        features.USE_WIND_REGIONS = False
+    if a.ecmwf:
+        features.ECMWF_TARGETS = {"load", "solar", "wind"}
     if a.ecmwf or a.ecmwf_open:
         features.USE_ECMWF = True
         model_data.ECMWF_SOURCE = "ecmwf" if a.ecmwf_open else "ecmwf_om"

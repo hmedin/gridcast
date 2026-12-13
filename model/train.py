@@ -43,7 +43,7 @@ LOAD_TARGET = "mw"
 RANGE_QUANTILES = (0.1, 0.9)
 RANGE_ROUNDS = 300
 TRAIN_WINDOW = timedelta(days=365)
-VERSION = "lgbm-v2"  # v2: NBM station forecasts added to load (2026-12-13)
+VERSION = "lgbm-v3"  # v3: ECMWF wind + regional wind models (2026-12-13); v2: NBM for load
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:

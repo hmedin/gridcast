@@ -76,7 +76,7 @@ def plant_weights(plants: pd.DataFrame, target: str, day: date) -> pd.Series:
 
 
 # Per-region wind weather (only for the region models; backtest --wind-regions).
-USE_WIND_REGIONS = False
+USE_WIND_REGIONS = True  # v3: wind as the sum of ERCOT's 5 regional models
 
 
 def wind_region_of(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
@@ -259,7 +259,8 @@ def nbm_features(nbm: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.Da
 # needed hour was posted before issue time, so no extra delay is applied here.
 USE_NBM_GRID = False
 # ECMWF screening data (pipeline.ecmwf_screen), same drivers prefixed e_ (--ecmwf).
-USE_ECMWF = False
+USE_ECMWF = True  # v3: ECMWF open-data wind (pipeline.ecmwf)
+ECMWF_TARGETS = {"wind"}  # the screen helped only wind
 GRID_KEEP = (
     "t_w",
     "td_w",
@@ -356,7 +357,7 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
         f = pd.concat([f, heat_features(h.weather, run, hours)], axis=1)
     if USE_NBM_GRID:
         f = pd.concat([f, grid_features(h.nbm_grid, day, hours, weights, "g_")], axis=1)
-    if USE_ECMWF:
+    if USE_ECMWF and target in ECMWF_TARGETS:
         f = pd.concat([f, grid_features(h.ecmwf, day, hours, weights, "e_")], axis=1)
     if USE_NBM and target == "load":
         f = pd.concat([f, nbm_features(h.nbm, day, hours)], axis=1)
