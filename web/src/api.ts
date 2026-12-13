@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react'
+
+export type Target = 'load' | 'solar' | 'wind'
+export const TARGETS: Target[] = ['load', 'solar', 'wind']
+export const TARGET_LABEL: Record<Target, string> = { load: 'Load', solar: 'Solar', wind: 'Wind' }
+
+export interface JobStatus {
+  job: string
+  label: string
+  state: 'current' | 'late' | 'stale' | 'missing'
+  last_ok: string | null
+  minutes_ago?: number
+}
+export interface Status { jobs: JobStatus[]; open_gaps: number }
+
+export interface ScoreEntry {
+  target: Target
+  metric: 'MAPE' | 'MAE'
+  unit: '%' | 'MW'
+  ercot: number | null
+  ercot_days: number
+  gridcast: number | null
+  gridcast_days: number
+  verdict: 'win' | 'lose' | null
+}
+export interface Scorecard { days: number; targets: ScoreEntry[] }
+
+export interface DailyErrorRow { day: string; ercot: number | null; gridcast: number | null }
+export interface DailyError { target: Target; unit: string; rows: DailyErrorRow[] }
+
+export interface ForecastRow {
+  hour: string
+  label: string
+  actual: number | null
+  ercot: number | null
+  gridcast: number | null
+}
+export interface ForecastDay { target: Target; day: string; rows: ForecastRow[] }
+
+export interface CurtailmentTarget {
+  last30_gwh: number
+  share: number | null
+  days: number
+  series: { day: string; curtailed_mwh: number }[]
+}
+export type Curtailment = Record<'solar' | 'wind', CurtailmentTarget | null>
+
+export interface PriceLocation { code: string; name: string; label: string }
+export interface PriceLocations { default: string | null; locations: PriceLocation[] }
+export interface NegativeMarket {
+  hours: number
+  min_price: number
+  series: { day: string; negative_hours: number; min_price: number }[]
+}
+export type NegativePrices = Record<'RT' | 'DA', NegativeMarket | null>
+
+export interface CarbonHour { hour: string; label: string; kg_per_mwh: number; cleanest: boolean }
+export interface Carbon {
+  day: string
+  hours: CarbonHour[]
+  cleanest: string[]
+  cleanest_avg: number | null
+  day_avg: number | null
+}
+
+export interface ApiState<T> { data: T | null; error: string | null; loading: boolean }
+
+/** GET a JSON endpoint; refetches when the URL changes. */
+export function useApi<T>(url: string | null): ApiState<T> {
+  const [res, setRes] = useState<{ url: string; data: T | null; error: string | null } | null>(null)
+  useEffect(() => {
+    if (!url) return
+    const ctrl = new AbortController()
+    fetch(url, { signal: ctrl.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
+        return (await r.json()) as T
+      })
+      .then((data) => setRes({ url, data, error: null }))
+      .catch((e: unknown) => {
+        if (ctrl.signal.aborted) return
+        setRes({ url, data: null, error: e instanceof Error ? e.message : String(e) })
+      })
+    return () => ctrl.abort()
+  }, [url])
+  if (!url) return { data: null, error: null, loading: false }
+  const fresh = res?.url === url
+  return { data: fresh ? res.data : null, error: fresh ? res.error : null, loading: !fresh }
+}
+
+export const qs = (params: Record<string, string | number | undefined>) =>
+  new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]),
+  ).toString()
