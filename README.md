@@ -54,25 +54,39 @@ target). Each day is forecast as if it were 10:00 CT the day before: the model t
 at issue time), and uses only weather runs and ERCOT postings published before 10:00. Details and every experiment are
 in [docs/BACKTEST.md](docs/BACKTEST.md).
 
+These are backtest numbers. The model's settings were chosen on this same period, so they
+are optimistic; only the live record counts as beating ERCOT.
+
 | Target | gridcast | ERCOT day-ahead | Baseline |
 |---|---|---|---|
 | Load (MAPE) | 2.38% | **1.78%** | 4.35% |
-| Solar (MAE) | 1,184 MW | **1,032 MW** | 1,906 MW |
-| Wind (MAE) | **1,754 MW** | 1,776 MW | 4,676 MW |
+| Solar (MAE, delivered output) | 1,184 MW | **1,032 MW** | 1,906 MW |
+| Solar (MAE, could have produced) | 1,380 MW | **761 MW** | 2,022 MW |
+| Wind (MAE, delivered output) | **1,754 MW** | 1,776 MW | 4,676 MW |
+| Wind (MAE, could have produced) | 2,270 MW | **1,541 MW** | 5,088 MW |
 
-How the scoring works: each day gets one error per forecaster, its mean absolute error in MW
-(for every target, load included), on the hours where gridcast, ERCOT and the actual all exist. A 30-day window
-is won when gridcast's average daily error over those 30 calendar days is at or below
-ERCOT's. ERCOT's forecast is its newest posting before our lock: the Seven-Day Load Forecast
-(NP3-565-CD, the in-use model's system total), STPPF solar (NP4-737-CD) and STWPF wind
-(NP4-732-CD). The 80% range is calibrated on the 30 most recent days the model didn't train
-on; in the backtest the actual falls inside it 77–80% of the time.
+Solar and wind are scored two ways. ERCOT forecasts what the plants could produce; when
+output is curtailed, ERCOT looks like it missed and gridcast, which learns from curtailed
+output, gets credit it didn't earn. Scored on what plants could have produced, ERCOT is
+clearly ahead on both, so the wind result on delivered output is not a win.
+
+How the live scorecard works (rules in CLAUDE.md, "Fair scoring"):
+- Both forecasters are scored on the same days and the same hours (where gridcast, ERCOT
+  and the actual all exist): MAPE for load, MAE in MW for solar and wind.
+- A target is won when gridcast's average daily error over the last 30 days is at or
+  below ERCOT's. Solar and wind must be ahead on both delivered and could-have-produced
+  output.
+- A day ERCOT forecast but gridcast didn't lock in time makes the window a loss, and
+  there is no verdict until 28 of the 30 days are scored.
+- ERCOT's forecast is its newest posting before our lock: the Seven-Day Load Forecast
+  (NP3-565-CD, the in-use model's system total), STPPF solar (NP4-737-CD) and STWPF wind
+  (NP4-732-CD).
+
+The 80% range is calibrated on the 30 most recent days the model didn't train on; in the
+backtest the actual falls inside it 77–80% of the time.
 `uv run python -m model.compare --target wind --tag <tag>` adds bias, RMSE, best and worst
-30-day stretches, and a bootstrap interval on the difference between two runs.
-
-On wind, gridcast (model `lgbm-v3`: ECMWF wind plus a model per ERCOT wind region) is now
-slightly ahead of ERCOT over the year and wins 143 of 326 rolling 30-day windows. ERCOT
-is still ahead on load and solar. Live forecasting started on 2026-12-13 with `lgbm-v3`.
+30-day stretches, and a bootstrap interval on the difference between two runs. Live
+forecasting started on 2026-12-14 (first lock 2026-12-13) with `lgbm-v3`.
 
 ## Running it
 

@@ -76,6 +76,32 @@ to charge an EV.
   installed capacity for solar and wind (MAPE breaks near zero output).
   Don't change metrics without asking.
 
+## Fair scoring (no false wins)
+A "win" must mean gridcast forecast better, not that the comparison was
+easier for us. Each rule closes a way to win without forecasting better:
+- Same days, same hours. Both sides are scored from the grade table on the
+  hours where gridcast, ERCOT and the actual all exist. ERCOT's history from
+  before we went live is context, never the comparison.
+- A missed day counts against us. Since the first live forecast, a day ERCOT
+  forecast but we didn't lock by issue time makes the 30-day window a loss;
+  skipping hard days must never help.
+- No verdict until the window is full (28+ scored days of 30).
+- Solar and wind win only if gridcast is ahead on BOTH delivered output and
+  potential output (what the fleet could have produced, max(actual, HSL)).
+  ERCOT forecasts potential; our model learns curtailed output, so scoring on
+  delivered output alone can credit us for curtailment ERCOT didn't forecast.
+  Potential is noisy at ramps (HSL is a snapshot, output an hourly average),
+  which errs against us, never for us.
+- Grade every day. A day missing a few actual hours at the source is graded on
+  the hours that exist (all forecasters on the same hours), not dropped.
+- ERCOT's benchmark is its newest posting before issue time, never an older
+  one; inputs we use must have been published before issue time, checked
+  against the source's posting time where it gives one.
+- Backtests are not the record. Model choices are tuned on the backtest
+  period, so its numbers are optimistic; say so when reporting them, and
+  claim "beats ERCOT" only from the live locked record. Report both scores
+  (output and potential) for solar/wind whenever reporting results.
+
 ## Dashboard panels
 - Scorecard: our error vs ERCOT's, per target, daily and rolling 30-day
 - Forecast vs actual vs ERCOT forecast, hourly chart

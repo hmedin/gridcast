@@ -120,3 +120,23 @@ def test_input_gaps_lists_inputs_empty_for_the_whole_day():
     test["e_ws_cap"] = np.nan
     test.loc[3, "y_lag48"] = np.nan  # one missing hour is not a gap
     assert input_gaps(test, "wind") == ["e_ws_cap"]
+
+
+def test_complete_allows_a_missing_hour_only_once_partial_grading_is_allowed():
+    from datetime import date
+
+    import numpy as np
+    import pandas as pd
+
+    from model.grade import complete
+    from pipeline.config import operating_day_hours
+
+    day = date(2026, 3, 8)  # spring forward: ERCOT never publishes wind at 07Z
+    hours = operating_day_hours(day)
+    act = pd.Series(1000.0, index=hours)
+    assert complete(act, day)
+    act.iloc[1] = np.nan
+    assert not complete(act, day)
+    assert complete(act, day, allow_partial=True)
+    act.iloc[2:8] = np.nan  # too few hours left to grade fairly
+    assert not complete(act, day, allow_partial=True)

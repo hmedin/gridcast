@@ -76,18 +76,70 @@ def metric_for(target: str) -> str:
     return "mape" if target == "load" else "mae_mw"
 
 
-def _window(target: str, ercot_err: pd.DataFrame, graded: pd.DataFrame) -> dict:
+# A verdict needs this many scored days in the 30-day window: the newest day or two
+# can still be waiting for ERCOT's settled actuals.
+MIN_DAYS = 28
+
+
+def _window(
+    target: str,
+    ercot_err: pd.DataFrame,
+    graded: pd.DataFrame,
+    issued: set | None = None,
+    min_days: int = MIN_DAYS,
+) -> dict:
+    """Ours vs ERCOT day-ahead, averaged over the SAME days and hours.
+
+    Both sides come from the grade table, which scores every forecaster on the
+    hours where all of them and the actual exist. ERCOT's history before we went
+    live (``ercot_err``) is only context. Since our first forecast, a day ERCOT
+    forecast but we didn't issue is a missed day, and a window with a missed day
+    can't be a win. No verdict until ``min_days`` days are scored.
+    """
     m = metric_for(target)
-    e = float(ercot_err[m].mean()) if len(ercot_err) else None
-    ours = graded[(graded["target"] == target) & (graded["forecaster"] == "gridcast")]
-    o = float(ours[m].mean()) if len(ours) else None
-    return {
-        "ercot": clean(e),
+    g = graded[graded["target"] == target] if len(graded) else graded
+    ours = g[g["forecaster"] == "gridcast"].set_index("operating_day")[m] if len(g) else None
+    theirs = g[g["forecaster"] == "ercot_da"].set_index("operating_day")[m] if len(g) else None
+    shared = ours.index.intersection(theirs.index) if ours is not None else []
+    e_all = float(ercot_err[m].mean()) if len(ercot_err) else None
+    out = {
+        "ercot": clean(e_all),
         "ercot_days": len(ercot_err),
-        "gridcast": clean(o),
-        "gridcast_days": len(ours),
-        "verdict": None if o is None or e is None else ("win" if o <= e else "lose"),
+        "gridcast": None,
+        "gridcast_days": 0,
+        "missed_days": 0,
+        "verdict": None,
     }
+    if not len(shared):
+        return out
+    o, e = float(ours[shared].mean()), float(theirs[shared].mean())
+    first = min(issued) if issued else min(shared)
+    eligible = {d for d in ercot_err.get("operating_day", []) if d >= first}
+    missed = len(eligible - (issued if issued is not None else set(ours.index)))
+    verdict = "lose" if missed or o > e else "win"
+    if not missed and len(shared) < min_days:
+        verdict = "incomplete"
+    out.update(
+        ercot=clean(e),
+        ercot_days=len(shared),
+        gridcast=clean(o),
+        gridcast_days=len(shared),
+        missed_days=missed,
+        verdict=verdict,
+    )
+    return out
+
+
+def combined_verdict(*verdicts: str | None) -> str | None:
+    """Solar/wind: a win must hold against delivered output AND against what the
+    fleet could have produced, so curtailment ERCOT didn't forecast can't hand us
+    a win."""
+    vs = [v for v in verdicts if v is not None]
+    if not vs:
+        return None
+    if "lose" in vs:
+        return "lose"
+    return "incomplete" if "incomplete" in vs or len(vs) < len(verdicts) else "win"
 
 
 def scorecard_entry(
@@ -96,6 +148,7 @@ def scorecard_entry(
     graded: pd.DataFrame,
     ercot_err_potential: pd.DataFrame | None = None,
     graded_potential: pd.DataFrame | None = None,
+    issued: set | None = None,
 ) -> dict:
     """Rolling-window averages of daily error: ERCOT day-ahead vs ours.
 
@@ -105,7 +158,7 @@ def scorecard_entry(
         "target": target,
         "metric": "MAPE" if target == "load" else "MAE",
         "unit": "%" if target == "load" else "MW",
-        **_window(target, ercot_err, graded),
+        **_window(target, ercot_err, graded, issued),
         "potential": None,
     }
     if target != "load" and ercot_err_potential is not None:
@@ -113,7 +166,10 @@ def scorecard_entry(
             target,
             ercot_err_potential,
             graded_potential if graded_potential is not None else graded.iloc[0:0],
+            issued,
         )
+        out["output_verdict"] = out["verdict"]
+        out["verdict"] = combined_verdict(out["verdict"], out["potential"]["verdict"])
     return out
 
 

@@ -57,12 +57,21 @@ def score(
     return out
 
 
-def complete(actual: pd.Series, day: date) -> bool:
+# ERCOT sometimes never publishes an hour (e.g. wind at 01:00 on the spring-forward
+# day). After PARTIAL_AFTER_DAYS a day is graded on the hours that exist, as long as
+# there are at least MIN_HOURS; every forecaster is still scored on the same hours.
+# Without this such days would never be graded and would silently drop out.
+PARTIAL_AFTER_DAYS = 3
+MIN_HOURS = 20
+
+
+def complete(actual: pd.Series, day: date, allow_partial: bool = False) -> bool:
     hours = operating_day_hours(day)
-    return actual.reindex(hours).notna().all()
+    present = actual.reindex(hours).notna()
+    return bool(present.all() or (allow_partial and present.sum() >= MIN_HOURS))
 
 
-def grade_day(engine: Engine, day: date) -> int:
+def grade_day(engine: Engine, day: date, allow_partial: bool = False) -> int:
     hours = operating_day_hours(day)
     a, b = hours[0], hours[-1] + timedelta(hours=1)
     with engine.connect() as conn:
@@ -100,7 +109,7 @@ def grade_day(engine: Engine, day: date) -> int:
             cap = capacity(hsl, day)
         for basis in ("output",) if target == "load" else ("output", "potential"):
             act = actuals(engine, target, a, b, basis=basis)
-            if not complete(act, day):
+            if not complete(act, day, allow_partial):
                 return 0
             for who, m in score(act, series, target, cap, ranges).items():
                 rows.append(
@@ -139,7 +148,7 @@ def run_job(engine: Engine) -> None:
     with job_run(engine, "grade") as problems:
         for d in ungraded_days(engine, today):
             try:
-                n = grade_day(engine, d)
+                n = grade_day(engine, d, allow_partial=(today - d).days >= PARTIAL_AFTER_DAYS)
                 log.info("grade %s: %s", d, f"{n} rows" if n else "actuals not complete yet")
             except Exception as exc:  # noqa: BLE001
                 problems.append(f"{d}: {type(exc).__name__}: {exc}"[:300])

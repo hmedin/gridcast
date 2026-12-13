@@ -124,6 +124,19 @@ def grades(engine: Engine, start_day: date, end_day: date, basis: str = "output"
     )
 
 
+def issued_days(engine: Engine, target: str, start_day: date, end_day: date) -> set[date]:
+    """Operating days with a locked gridcast forecast for ``target``."""
+    df = _df(
+        engine,
+        "SELECT DISTINCT operating_day FROM forecast WHERE target = :t AND model = 'gridcast' "
+        "AND operating_day >= :a AND operating_day <= :b",
+        t=target,
+        a=start_day,
+        b=end_day,
+    )
+    return {pd.Timestamp(d).date() for d in df["operating_day"]}
+
+
 def ercot_daily_error(
     engine: Engine, target: str, start_day: date, end_day: date, basis: str = "output"
 ) -> pd.DataFrame:

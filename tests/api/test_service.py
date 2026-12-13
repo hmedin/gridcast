@@ -32,19 +32,72 @@ def test_status_reports_missing_jobs():
     assert {j["state"] for j in s["jobs"]} == {"missing"}
 
 
-def test_scorecard_verdict_is_win_when_ours_is_lower_or_equal():
-    ercot = pd.DataFrame({"mape": [1.5, 1.5]})
-    graded = pd.DataFrame({"target": ["load"], "forecaster": ["gridcast"], "mape": [1.5]})
-    assert service.scorecard_entry("load", ercot, graded)["verdict"] == "win"
-    graded["mape"] = 1.6
-    assert service.scorecard_entry("load", ercot, graded)["verdict"] == "lose"
+def _graded(days, ours, theirs, metric="mape", target="load"):
+    rows = [
+        {"target": target, "forecaster": "gridcast", "operating_day": d, metric: v}
+        for d, v in zip(days, ours, strict=True)
+    ]
+    rows += [
+        {"target": target, "forecaster": "ercot_da", "operating_day": d, metric: v}
+        for d, v in zip(days, theirs, strict=True)
+    ]
+    return pd.DataFrame(rows)
+
+
+DAYS = [date(2026, 12, 14) + timedelta(days=k) for k in range(30)]
+
+
+def test_scorecard_compares_the_same_days_and_wins_on_lower_or_equal():
+    ercot = pd.DataFrame({"operating_day": DAYS, "mape": [9.0] * 30})  # context only
+    graded = _graded(DAYS, [1.5] * 30, [1.5] * 30)
+    e = service.scorecard_entry("load", ercot, graded, issued=set(DAYS))
+    assert e["verdict"] == "win" and e["ercot"] == 1.5 and e["gridcast_days"] == 30
+    graded = _graded(DAYS, [1.6] * 30, [1.5] * 30)
+    assert service.scorecard_entry("load", ercot, graded, issued=set(DAYS))["verdict"] == "lose"
+
+
+def test_scorecard_has_no_verdict_until_the_window_is_full():
+    ercot = pd.DataFrame({"operating_day": DAYS[:5], "mape": [3.0] * 5})
+    graded = _graded(DAYS[:5], [1.0] * 5, [2.0] * 5)
+    e = service.scorecard_entry("load", ercot, graded, issued=set(DAYS[:5]))
+    assert e["verdict"] == "incomplete" and e["gridcast_days"] == 5
+
+
+def test_a_missed_day_counts_as_a_loss():
+    # we skipped DAYS[3] (no forecast locked); the days we did issue look better
+    ercot = pd.DataFrame({"operating_day": DAYS, "mape": [2.0] * 30})
+    kept = [d for d in DAYS if d != DAYS[3]]
+    graded = _graded(kept, [1.0] * 29, [2.0] * 29)
+    e = service.scorecard_entry("load", ercot, graded, issued=set(kept))
+    assert e["missed_days"] == 1 and e["verdict"] == "lose"
+
+
+def test_days_before_going_live_are_not_missed_days():
+    ercot = pd.DataFrame({"operating_day": DAYS, "mape": [2.0] * 30})
+    graded = _graded(DAYS[10:], [1.0] * 20, [2.0] * 20)
+    e = service.scorecard_entry("load", ercot, graded, issued=set(DAYS[10:]))
+    assert e["missed_days"] == 0 and e["verdict"] == "incomplete"
+
+
+def test_solar_and_wind_must_win_on_both_bases():
+    ercot = pd.DataFrame({"operating_day": DAYS, "mae_mw": [1.0] * 30})
+    out = _graded(DAYS, [900.0] * 30, [1000.0] * 30, "mae_mw", "wind")  # ahead on output
+    pot = _graded(DAYS, [1500.0] * 30, [800.0] * 30, "mae_mw", "wind")  # behind on potential
+    e = service.scorecard_entry("wind", ercot, out, ercot, pot, issued=set(DAYS))
+    assert e["output_verdict"] == "win" and e["potential"]["verdict"] == "lose"
+    assert e["verdict"] == "lose"
+    pot = _graded(DAYS, [700.0] * 30, [800.0] * 30, "mae_mw", "wind")
+    assert (
+        service.scorecard_entry("wind", ercot, out, ercot, pot, issued=set(DAYS))["verdict"]
+        == "win"
+    )
 
 
 def test_scorecard_without_our_grades_has_no_verdict():
     e = service.scorecard_entry(
         "wind",
-        pd.DataFrame({"mae_mw": [900.0]}),
-        pd.DataFrame(columns=["target", "forecaster", "mae_mw"]),
+        pd.DataFrame({"operating_day": DAYS[:1], "mae_mw": [900.0]}),
+        pd.DataFrame(columns=["target", "forecaster", "operating_day", "mae_mw"]),
     )
     assert e["ercot"] == 900.0 and e["gridcast"] is None and e["verdict"] is None
 

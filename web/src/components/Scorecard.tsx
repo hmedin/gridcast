@@ -15,8 +15,10 @@ function Tile({ e }: { e: ScoreEntry }) {
     <div className={`score ${e.verdict ?? ''}`}>
       <div className="score-top">
         <span className="score-target">{TARGET_LABEL[e.target as Target]}</span>
-        {e.verdict ? (
+        {e.verdict === 'win' || e.verdict === 'lose' ? (
           <span className={`verdict ${e.verdict}`}>{e.verdict === 'win' ? '✓ gridcast ahead' : '✕ ERCOT ahead'}</span>
+        ) : e.verdict === 'incomplete' ? (
+          <span className="score-metric">{e.gridcast_days} of 30 days scored</span>
         ) : (
           <span className="score-metric">{e.metric}, 30 days</span>
         )}
@@ -34,8 +36,14 @@ function Tile({ e }: { e: ScoreEntry }) {
       </div>
       <Sparkline values={values} color={t.ercot} label={`ERCOT daily ${e.metric}, last 30 days`} />
       <div className="score-foot">
-        ERCOT's daily {e.metric}, last 30 days
-        {e.potential && <> · vs could-have-produced: {fmt(e, e.potential.ercot)}</>}
+        {live ? <>Same {e.gridcast_days} days, same hours</> : <>ERCOT's daily {e.metric}, last 30 days</>}
+        {e.missed_days > 0 && <> · {e.missed_days} missed day{e.missed_days > 1 ? 's' : ''} (counts as a loss)</>}
+        {e.potential && (
+          <>
+            {' '}· vs could-have-produced: ERCOT {fmt(e, e.potential.ercot)}
+            {live && <>, gridcast {fmt(e, e.potential.gridcast)}</>}
+          </>
+        )}
       </div>
     </div>
   )
@@ -49,7 +57,11 @@ export function Scorecard() {
       <div className="panel-head">
         <div>
           <h2 id="scorecard-h">Scorecard: gridcast vs ERCOT</h2>
-          <p className="desc">Average forecast error over the last 30 days. Lower is better.</p>
+          <p className="desc">
+            Average forecast error over the last 30 days, on the same days and hours for both. Lower is better.
+            Solar and wind count as a win only if gridcast is ahead on delivered output and on what plants could
+            have produced (so curtailment ERCOT didn't forecast can't hand us a win). A missed day counts as a loss.
+          </p>
         </div>
       </div>
       {!live && !loading && (

@@ -20,7 +20,8 @@ export interface ScoreWindow {
   ercot_days: number
   gridcast: number | null
   gridcast_days: number
-  verdict: 'win' | 'lose' | null
+  missed_days: number
+  verdict: 'win' | 'lose' | 'incomplete' | null
 }
 export interface ScoreEntry extends ScoreWindow {
   target: Target

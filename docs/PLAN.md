@@ -96,6 +96,14 @@ NBM grid (`--nbm-grid`). For any source that beats the current model:
 3. Add its daily fetch before 9:40 CT; dry-run the issue on the server and measure memory.
 4. Ask the owner before switching the live model to a new version.
 
+## Queued: cleaner "could have produced" estimate
+
+HSL is a point reading while output is an hourly average, so potential = max(actual, HSL)
+shows false curtailment at ramps (about 1-2 GW in solar evening hours). Averaging HSL
+with the next hour made mornings worse (2026-12-13 test), so the timing isn't simple.
+Find a rule validated on data (e.g. only gaps that persist and occur at low/negative
+prices) before changing the potential basis; any change is a metric change (ask first).
+
 ## Queued: housekeeping (keep last)
 
 - Node 22 -> 24 LTS for the server's web build (deploy/setup-web.sh NODE_LINE) and CI
