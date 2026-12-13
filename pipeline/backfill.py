@@ -29,6 +29,7 @@ from db.models import (
     ErcotForecastSnapshot,
     ErcotFuelMix,
     ErcotLoad,
+    ErcotLoadZone,
     ErcotRenewables,
     ErcotSpp,
     JobGap,
@@ -83,17 +84,18 @@ def backfill_load(engine: Engine, api, start: date, end: date) -> None:
         with engine.connect() as conn:
             have = conn.execute(
                 text(
-                    "SELECT count(*) FROM ercot_load WHERE resolution_min = 60 "
-                    "AND interval_start >= :a AND interval_start < :b"
+                    "SELECT count(*) / 8 FROM ercot_load_zone "  # 8 zones per hour
+                    "WHERE interval_start >= :a AND interval_start < :b"
                 ),
                 {"a": operating_day_hours(m)[0], "b": operating_day_hours(m_end)[0]},
             ).scalar_one()
         if have >= expected:
             continue
         try:
-            rows = with_retries(eh.fetch_load_hourly_range, api, m, m_end)
+            rows, zones = with_retries(eh.fetch_load_hourly_range_both, api, m, m_end)
             with engine.begin() as conn:
                 upsert(conn, ErcotLoad, dedupe(rows, ["interval_start", "resolution_min"]))
+                upsert(conn, ErcotLoadZone, dedupe(zones, ["interval_start", "zone"]))
             log.info("load %s: %s rows", m.strftime("%Y-%m"), len(rows))
         except Exception as exc:  # noqa: BLE001
             _gap(engine, f"load_hourly {m:%Y-%m}", exc)

@@ -125,5 +125,12 @@ def fetch_postings(api, target: str, published_on: date) -> pd.DataFrame:
 
 def fetch_load_hourly_range(api, start: date, end: date) -> list[Row]:
     """Hourly actual system load for [start, end) in one call."""
+    return fetch_load_hourly_range_both(api, start, end)[0]
+
+
+def fetch_load_hourly_range_both(api, start: date, end: date) -> tuple[list[Row], list[Row]]:
+    """(system total rows, per-zone rows) for [start, end) in one call."""
+    from pipeline.ercot import load_zone_rows
+
     df = api.get_load_by_weather_zone(pd.Timestamp(start), end=pd.Timestamp(end))
-    return load_rows(df, resolution_min=60, column="System Total")
+    return load_rows(df, resolution_min=60, column="System Total"), load_zone_rows(df)

@@ -52,6 +52,30 @@ def load_rows(df: pd.DataFrame, resolution_min: int, column: str = "Load") -> li
     ]
 
 
+# ERCOT weather-zone columns -> our zone codes (pipeline.config POINTS).
+LOAD_ZONES = {
+    "Coast": "COAST",
+    "East": "EAST",
+    "Far West": "FAR_WEST",
+    "North": "NORTH",
+    "North Central": "NORTH_C",
+    "South Central": "SOUTH_C",
+    "Southern": "SOUTHERN",
+    "West": "WEST",
+}
+
+
+def load_zone_rows(df: pd.DataFrame) -> list[Row]:
+    starts = _utc(df["Interval Start"])
+    return [
+        {"interval_start": _ts(t), "zone": code, "load_mw": float(v)}
+        for col, code in LOAD_ZONES.items()
+        if col in df
+        for t, v in zip(starts, df[col], strict=True)
+        if pd.notna(v)
+    ]
+
+
 def fuel_mix_rows(df: pd.DataFrame) -> list[Row]:
     starts = _utc(df["Time"])
     fuels = [c for c in df.columns if c not in ("Time", "Interval Start", "Interval End")]
@@ -220,8 +244,13 @@ def fetch_load_5min(day: date | str = "today") -> list[Row]:
 
 def fetch_load_hourly(day: date | str) -> list[Row]:
     """ERCOT's hourly actual system load (by weather zone report); used for grading."""
+    return fetch_load_hourly_both(day)[0]
+
+
+def fetch_load_hourly_both(day: date | str) -> tuple[list[Row], list[Row]]:
+    """(system total rows, per-zone rows) from one download of the hourly load report."""
     df = _client().get_load_by_weather_zone(day)
-    return load_rows(df, resolution_min=60, column="System Total")
+    return load_rows(df, resolution_min=60, column="System Total"), load_zone_rows(df)
 
 
 def fetch_fuel_mix(day: date | str = "today") -> list[Row]:

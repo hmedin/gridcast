@@ -47,6 +47,16 @@ class ErcotLoad(Base):
     pulled_at: Mapped[datetime] = _pulled_at()
 
 
+class ErcotLoadZone(Base):
+    """ERCOT hourly actual load per weather zone (same report as the system total)."""
+
+    __tablename__ = "ercot_load_zone"
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    zone: Mapped[str] = mapped_column(String(10), primary_key=True)
+    load_mw: Mapped[float] = mapped_column(Float)
+    pulled_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
 class ErcotFuelMix(Base):
     """Generation by fuel, 5-minute, long format (one row per fuel)."""
 

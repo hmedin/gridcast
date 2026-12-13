@@ -124,3 +124,23 @@ def test_grid_conditions_row_floors_to_5_minutes_in_utc():
     assert row["interval_start"] == pd.Timestamp("2026-12-13 01:30", tz="UTC")
     assert row["prc_mw"] == 14469.0 and row["frequency_hz"] == 59.995
     assert grid_conditions_row(monitor.iloc[0:0], cond) == []
+
+
+def test_load_zone_rows_one_row_per_zone_and_hour():
+    import pandas as pd
+
+    from pipeline.ercot import LOAD_ZONES, load_zone_rows
+
+    df = pd.DataFrame(
+        {
+            "Interval Start": pd.to_datetime(["2026-12-10 00:00", "2026-12-10 01:00"]).tz_localize(
+                "US/Central"
+            )
+        }
+    )
+    for col in LOAD_ZONES:
+        df[col] = 100.0
+    df.loc[1, "West"] = None
+    rows = load_zone_rows(df)
+    assert len(rows) == 15 and {r["zone"] for r in rows} == set(LOAD_ZONES.values())
+    assert rows[0]["interval_start"].isoformat() == "2026-12-10T06:00:00+00:00"

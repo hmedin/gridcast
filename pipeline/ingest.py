@@ -24,6 +24,7 @@ from db.models import (
     ErcotFuelMix,
     ErcotGridConditions,
     ErcotLoad,
+    ErcotLoadZone,
     ErcotRenewables,
     ErcotSpp,
     ErcotSupplyOutlook,
@@ -101,6 +102,19 @@ def run_5min(engine: Engine, now_utc: datetime | None = None) -> None:
         )
 
 
+def load_hourly_step(engine: Engine, day: date) -> Callable[[], int]:
+    """System total and per-zone hourly load from one download."""
+
+    def step() -> int:
+        total, zones = ercot.fetch_load_hourly_both(day)
+        with engine.begin() as conn:
+            n = upsert(conn, ErcotLoad, dedupe(total, ["interval_start", "resolution_min"]))
+            n += upsert(conn, ErcotLoadZone, dedupe(zones, ["interval_start", "zone"]))
+        return n
+
+    return step
+
+
 def _renewables_step(engine: Engine, target: str) -> Callable[[], int]:
     def step() -> int:
         actuals, forecasts = ercot.fetch_renewables_latest(target)
@@ -125,7 +139,7 @@ def run_hourly(engine: Engine, now_utc: datetime | None = None) -> None:
                 "ingest_hourly",
                 f"load_hourly {day}",
                 problems,
-                _writer(engine, ErcotLoad, lambda d=day: ercot.fetch_load_hourly(d)),
+                load_hourly_step(engine, day),
             )
         for day in days_to_pull(now_utc):
             run_step(

@@ -30,7 +30,6 @@ from sqlalchemy import Engine, insert, select, update
 
 from db.models import (
     ErcotForecastLatest,
-    ErcotLoad,
     ErcotPosting,
     ErcotSpp,
     ErcotSupplyOutlook,
@@ -121,7 +120,7 @@ def is_overdue(newest: datetime | None, report: Report, now: datetime) -> bool:
 
 
 def _handlers(engine: Engine) -> dict[str, Callable[[Report, datetime], Callable[[], int]]]:
-    from pipeline.ingest import _renewables_step, _writer
+    from pipeline.ingest import _renewables_step, _writer, load_hourly_step
 
     return {
         "load_forecast": lambda r, p: _writer(
@@ -132,9 +131,7 @@ def _handlers(engine: Engine) -> dict[str, Callable[[Report, datetime], Callable
         "supply_outlook": lambda r, p: _writer(
             engine, ErcotSupplyOutlook, ercot.fetch_supply_outlook
         ),
-        "load_hourly": lambda r, p: _writer(
-            engine, ErcotLoad, lambda: ercot.fetch_load_hourly(operating_day(r, p))
-        ),
+        "load_hourly": lambda r, p: load_hourly_step(engine, operating_day(r, p)),
         "spp_da": lambda r, p: _writer(
             engine, ErcotSpp, lambda: ercot.fetch_spp(operating_day(r, p), "DA")
         ),
