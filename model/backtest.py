@@ -10,7 +10,9 @@ number is its day-ahead snapshot (newest posting before our issue time).
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, timedelta
+import json
+import subprocess
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -20,6 +22,10 @@ from model.metrics import coverage, mae, mape, potential
 from pipeline.config import CT, DATA_DIR
 
 MIN_TRAIN_DAYS = 60
+# Frozen holdout: never scored while choosing features or settings. A finalist is run
+# on it once (--holdout) before going live; see docs/BACKTEST.md.
+HOLDOUT = (date(2025, 11, 1), date(2026, 1, 1))
+RANGES = True  # fit the 80% range models (off with --no-range for quicker A/B runs)
 USE_ZONES = False  # load as the sum of per-zone models (A/B with --zones)
 USE_WIND_REGIONS = False  # wind as the sum of per-region models (--wind-regions)
 
@@ -43,7 +49,7 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
             if tr["day"].nunique() < MIN_TRAIN_DAYS:
                 continue
             model, b, trained_for = train.fit(tr, target), baselines.fit(tr, target), d
-            rng = train.fit_range(tr, target)
+            rng = train.fit_range(tr, target) if RANGES else None
             zmodels = zones.fit(tr, h.zone_load) if target == "load" and USE_ZONES else None
             rmodels = (
                 wind_regions.fit(tr, h.wind_region)
@@ -60,7 +66,8 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
         )
         if rmodels:
             res["gridcast"] = wind_regions.predict(rmodels, test, h.wind_region)
-        res["p10"], res["p90"] = train.predict_range(rng, test, target)
+        if rng is not None:
+            res["p10"], res["p90"] = train.predict_range(rng, test, target)
         res["baseline"] = train.to_mw(baselines.predict(test, target, b), test, target)
         res["ercot"] = ercot.reindex(test.index)
         res["cap"] = test["cap"]
@@ -112,12 +119,61 @@ def summary(res: pd.DataFrame, target: str) -> pd.DataFrame:
     return s
 
 
+def overlaps_holdout(start: date, end: date | None) -> bool:
+    return start < HOLDOUT[1] and (end or date.max) > HOLDOUT[0]
+
+
+def code_version() -> str:
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        return sha + ("+uncommitted" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
+    """What produced a backtest result, saved next to its CSV."""
+    return {
+        "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "code": code_version(),
+        "model_version": train.VERSION,
+        "args": vars(args),
+        "switches": {
+            "USE_BALANCE": train.USE_BALANCE,
+            "USE_WIND_REGIONS": features.USE_WIND_REGIONS,
+            "USE_REGION_HSL": wind_regions.USE_REGION_HSL,
+            "HALF_LIFE_DAYS": train.HALF_LIFE_DAYS,
+            "RANGES": RANGES,
+            "params": train.PARAMS,
+            "rounds": train.ROUNDS,
+        },
+        "train_window_days": train.TRAIN_WINDOW.days,
+        "holdout": bool(args.holdout),
+        "summary": s.round(2).to_dict(),
+        "summary_extra": dict(s.attrs),
+    }
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--target", choices=["load", "solar", "wind"], required=True)
-    p.add_argument("--start", type=date.fromisoformat, required=True)
+    p.add_argument("--start", type=date.fromisoformat, help="required unless --holdout")
     p.add_argument("--end", type=date.fromisoformat, help="exclusive; default 2 days ago")
     p.add_argument("--retrain-days", type=int, default=7)
+    p.add_argument("--no-range", action="store_true", help="skip the 80%% range models (faster)")
+    p.add_argument(
+        "--holdout",
+        action="store_true",
+        help=f"score the frozen holdout {HOLDOUT[0]}..{HOLDOUT[1]} (finalists only, once)",
+    )
     p.add_argument(
         "--no-plants", action="store_true", help="leave out the fleet-weighted features (A/B)"
     )
@@ -159,6 +215,16 @@ def main() -> None:
     p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
     p.add_argument("--min-leaf", type=int, help="override min_data_in_leaf (tuning)")
     a = p.parse_args()
+    if a.holdout:
+        a.start, a.end = HOLDOUT
+        a.tag = f"holdout-{a.tag}" if a.tag else "holdout"
+    elif a.start is None:
+        p.error("--start is required (or --holdout)")
+    elif overlaps_holdout(a.start, a.end):
+        p.error(f"{a.start}..{a.end} overlaps the frozen holdout {HOLDOUT}; use --holdout")
+    if a.no_range:
+        global RANGES
+        RANGES = False
 
     from db.session import get_engine
     from model.data import load_history
@@ -229,7 +295,9 @@ def main() -> None:
         return
     s = summary(res, a.target)
     DATA_DIR.mkdir(exist_ok=True)
-    res.to_csv(DATA_DIR / f"backtest_{a.target}{'_' + a.tag if a.tag else ''}.csv")
+    name = f"backtest_{a.target}{'_' + a.tag if a.tag else ''}"
+    res.to_csv(DATA_DIR / f"{name}.csv")
+    (DATA_DIR / f"{name}.json").write_text(json.dumps(run_record(a, s), indent=1, default=str))
     print(f"\n{a.target}: {s.attrs['days']} days, {s.attrs['hours']} hours scored")
     print(s.round(2).to_string())
     print(f"days gridcast <= ERCOT: {s.attrs['days_beating_ercot']}/{s.attrs['days']}")

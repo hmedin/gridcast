@@ -34,3 +34,32 @@ def test_balance_adds_the_other_source_and_demand_drivers_only_when_on():
     assert {"ghi_cap", "hdh", "holiday"} <= set(wind)
     assert len(solar) == len(set(solar)) and len(wind) == len(set(wind))
     assert "ghi_cap" in solar  # its own driver stays (via the ghi_ prefix)
+
+
+def test_balance_reaches_the_regional_wind_models():
+    import pandas as pd
+
+    from model import wind_regions
+
+    f = pd.DataFrame(
+        columns=[
+            "hour",
+            "doy_sin",
+            "doy_cos",
+            "ws_cap_WEST",
+            "ws3_mean",
+            "ghi_cap",
+            "t_w",
+            "cdh",
+            "dow",
+            "y_lag48",
+            "y_lag168",
+        ]
+    )
+    assert "ghi_cap" not in wind_regions.region_columns(f, "WEST")
+    train.USE_BALANCE = True
+    try:
+        cols = wind_regions.region_columns(f, "WEST")
+    finally:
+        train.USE_BALANCE = False
+    assert {"ghi_cap", "t_w", "cdh", "dow"} <= set(cols)

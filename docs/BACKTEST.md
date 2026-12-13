@@ -143,3 +143,34 @@ output over the previous 30 days; this run used ERCOT's regional COP HSL instead
 Worse on both scores: +24 MW delivered (95% interval +4 to +42). Not adopted;
 `--region-hsl` stays available. Backtest numbers are optimistic (choices tuned on
 this period).
+
+## How results are judged (from 2026-12-13)
+
+- **Luck test in 7-day blocks.** `model.compare` resamples blocks of 7 consecutive
+  days, not single days, so heat waves and windy spells aren't counted as
+  independent evidence. For solar/wind it reports both scores (delivered output and
+  could have produced).
+- **Frozen holdout: 2025-11-01..2025-12-31.** No experiment was scored on it before
+  this date. `model.backtest` refuses any run overlapping it unless `--holdout` is
+  given. A finalist runs on it once, next to the live model, before switching; it is
+  never used to tune.
+- **Reports** add the 80% range's interval score (width plus a penalty for misses)
+  and MAE by season, by output level and on the worst 5% of days.
+- **Records.** Each backtest writes `data/backtest_<target>_<tag>.json` next to its
+  CSV: code version, model version, switches, settings and summary.
+- Note: the backtest retrains every 7 days (`--retrain-days`); live retrains daily.
+
+## Grid-balance features (2026-12-13)
+
+Solar also sees wind and demand drivers; wind (each regional model) also sees the
+sun and demand drivers. Our own weather forecasts only.
+
+| 2026-01-01..12-11 | Delivered output | Could have produced |
+|---|---|---|
+| Solar v3 | 1,187 MW | 1,377 MW |
+| Solar + balance | **995 MW** (-192; 7-day-block interval -258 to -131) | 1,385 MW (not clearly different) |
+| Wind v3 | 1,754 MW | 2,270 MW |
+| Wind + balance | **1,709 MW** (-45; -64 to -25) | **2,243 MW** (-27; -48 to -6) |
+| ERCOT | solar 1,032 / wind 1,776 | solar 761 / wind 1,540 |
+
+Holdout check pending. Backtest numbers are optimistic (choices tuned on 2026).
