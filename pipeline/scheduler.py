@@ -66,7 +66,8 @@ def build_scheduler() -> BlockingScheduler:
         id="wind_region_hourly",
         misfire_grace_time=900,
     )
-    for minute in (40, 47, 54):
+    # each try takes ~4.5 min with v3 (5 regional wind models); the last ends by ~9:56
+    for minute in (40, 46, 51):
         sched.add_job(
             lambda: issue.run_job(engine),
             CronTrigger(hour=9, minute=minute, timezone=CT),
