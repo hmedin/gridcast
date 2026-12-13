@@ -26,13 +26,34 @@ TREND_ORIGIN = date(2020, 1, 1)
 RIDGE_LAMBDA = 1.0
 
 
-def blended_temp(df: pd.DataFrame) -> np.ndarray:
-    """Load-weighted temperature: HRRR and NBM averaged (HRRR alone if NBM missing)."""
-    t = df["t_w"].astype(float)
-    if "nbm_t_w" in df:
-        nbm = df["nbm_t_w"].astype(float)
-        t = 0.5 * (t + nbm.where(nbm.notna(), t))
+# Share of NBM in the linear models' temperature and dewpoint (the rest HRRR). NBM is
+# bias-corrected at the airports and scores about a third better than HRRR on summer
+# afternoons (docs/BACKTEST.md, 2026-12-13); v7/v8 use 0.5.
+NBM_WEIGHT = 0.5
+# Which NBM: "station" (3-hourly airport bulletins, interpolated; v7/v8) or "grid"
+# (hourly grid at the load points, lin_g_* columns from features.LINEAR_NBM_GRID)
+NBM_SOURCE = "station"
+
+
+def _blend(df: pd.DataFrame, hrrr: str, nbm: str) -> np.ndarray:
+    t = df[hrrr].astype(float)
+    if nbm in df:
+        n = df[nbm].astype(float)
+        t = (1 - NBM_WEIGHT) * t + NBM_WEIGHT * n.where(n.notna(), t)
     return t.to_numpy()
+
+
+def blended_temp(df: pd.DataFrame) -> np.ndarray:
+    """Load-weighted temperature: HRRR and NBM mixed by NBM_WEIGHT (HRRR if NBM missing)."""
+    return _blend(df, "t_w", "lin_g_t_w" if NBM_SOURCE == "grid" else "nbm_t_w")
+
+
+def blended_dew(df: pd.DataFrame) -> np.ndarray:
+    """Dewpoint mixed like the temperature, only when NBM_WEIGHT moves off v7's 0.5
+    (v7/v8 use HRRR's dewpoint alone)."""
+    if NBM_WEIGHT == 0.5 and NBM_SOURCE == "station":
+        return df["td_w"].to_numpy(float)
+    return _blend(df, "td_w", "lin_g_td_w" if NBM_SOURCE == "grid" else "nbm_td_w")
 
 
 def hinges(t: np.ndarray) -> np.ndarray:
@@ -127,7 +148,7 @@ def curve_design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
     n = len(df)
     t = np.clip(blended_temp(df), *t_range)
     day_mean = pd.Series(t).groupby(df["day"].to_numpy()).transform("mean").to_numpy()
-    td = df["td_w"].to_numpy(float)
+    td = blended_dew(df)
     dt = np.eye(4)[day_type(df)][:, 1:]
     season = df[["doy_sin", "doy_cos"]].to_numpy(float)
     trend = np.array([(d - TREND_ORIGIN).days / 365.0 for d in df["day"]])
@@ -183,7 +204,7 @@ def fit_curves(rows: pd.DataFrame, t_range: tuple[float, float]) -> Curves:
 def design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
     n = len(df)
     t = np.clip(blended_temp(df), *t_range)
-    td = df["td_w"].to_numpy(float)
+    td = blended_dew(df)
     hour = df["hour"].to_numpy(int)
     h = np.eye(24)[hour]
     hd = (h[:, :, None] * np.eye(4)[day_type(df)][:, None, 1:]).reshape(n, -1)

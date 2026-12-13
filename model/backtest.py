@@ -164,6 +164,8 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "RIDGE_FEELS": __import__("model.load_hybrid").load_hybrid.FEELS,
             "RIDGE_CLOUD": __import__("model.load_hybrid").load_hybrid.CLOUD,
             "FOURCP_DROP": train.FOURCP_DROP,
+            "NBM_SOURCE": __import__("model.load_hybrid").load_hybrid.NBM_SOURCE,
+            "NBM_WEIGHT": __import__("model.load_hybrid").load_hybrid.NBM_WEIGHT,
             "RIDGE_RECENCY": __import__("model.load_hybrid").load_hybrid.RECENCY,
             "USE_FEELS": features.USE_FEELS,
             "LOAD_MONOTONE": train.LOAD_MONOTONE,
@@ -232,6 +234,10 @@ def main() -> None:
     p.add_argument("--ridge-enthalpy", action="store_true", help="load: enthalpy in ridge/curves")
     p.add_argument("--ridge-feels", action="store_true", help="load: heat-index curves (+feels)")
     p.add_argument("--ridge-cloud", action="store_true", help="load: sun x heat in ridge/curves")
+    p.add_argument(
+        "--nbm-grid-linear", action="store_true", help="load: hourly NBM grid in linear models"
+    )
+    p.add_argument("--nbm-weight", type=float, help="load: NBM share of linear-model temps")
     p.add_argument("--fourcp-drop", action="store_true", help="load: train without 4CP hours")
     p.add_argument(
         "--ridge-recency", action="store_true", help="load: lagged temperatures in ridge/curves"
@@ -332,6 +338,15 @@ def main() -> None:
         model_data.EXTRA_SOURCES.add(model_data.ECMWF_SOURCE)
     if a.ridge_enthalpy:
         load_hybrid.ENTHALPY = True
+    if a.nbm_grid_linear:
+        from model import load_hybrid as _lh
+
+        _lh.NBM_SOURCE = "grid"
+        features.LINEAR_NBM_GRID = True
+    if a.nbm_weight is not None:
+        from model import load_hybrid as _lh
+
+        _lh.NBM_WEIGHT = a.nbm_weight
     if a.fourcp_drop:
         train.FOURCP_DROP = True
     if a.ridge_recency:

@@ -336,6 +336,9 @@ USE_HEAT = False
 # Recency for the linear load models (Wang, Liu & Hong 2016): previous-24h mean and
 # max temperature as rec_* columns, which the tree models never pick up
 USE_RECENCY = False
+# Hourly NBM grid temperature/dewpoint for the linear load models (lin_g_* columns,
+# never tree inputs); load_hybrid.NBM_SOURCE = "grid" uses them
+LINEAR_NBM_GRID = False
 
 
 def heat_index_c(t_c: pd.Series, td_c: pd.Series) -> pd.Series:
@@ -525,6 +528,9 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
         f = pd.concat([f, wind10_features(h.wind10, run, hours)], axis=1)
         if "ws10_load" in f and "hdh" in f:
             f["chill10"] = f["hdh"] * f["ws10_load"]
+    if LINEAR_NBM_GRID and target == "load":  # hourly NBM grid for the linear models only
+        g = grid_features(h.nbm_grid, day, hours, weights, "g_")
+        f["lin_g_t_w"], f["lin_g_td_w"] = g["g_t_w"], g["g_td_w"]
     if USE_NBM_GRID and target in NBM_GRID_TARGETS:
         f = pd.concat([f, grid_features(h.nbm_grid, day, hours, weights, "g_")], axis=1)
     if USE_ECMWF and target in ECMWF_TARGETS:

@@ -338,3 +338,24 @@ Christi -3.05 C, Houston (IAH) -1.28 C. HRRR is *not* too cool on hot afternoons
 forecast clear (+0.29 C when it forecast >= 33 C), so the cool bias shows when the
 heat comes in above forecast. Next: bias-correct HRRR per point and hour from recent
 airport observations (public data). ERCOT's temperatures stay diagnostics only.
+
+### Better temperatures for load? (2026-12-13, vs v7 unless noted)
+NBM scores far better than HRRR against airports (2-5 PM MAE 1.21 vs 1.81 C, on par
+with ERCOT's 1.25), so the linear models were given more NBM:
+
+| Linear models' temperature | Change |
+|---|---|
+| 100% NBM station bulletins (3-hourly, interpolated) | +33.6 (+3.8 to +64.5) worse |
+| 75% NBM bulletins | +2.5 |
+| 50/50 HRRR + hourly NBM grid | -3.0 |
+| 75% hourly NBM grid | -0.1 |
+| 100% hourly NBM grid | +25.0 (-5.2 to +55.9) |
+| v8 + recent-misses correction (vs v8) | -15.7 (-49.9 to +13.4) not clear |
+
+Why: temperature error explains little of the load error. Regressing v8's hourly error
+on its load-weighted temperature error (forecast minus 21 airports, analysis only):
+summer 653 MW per C, R^2 0.10; summer 2-9 PM MAE 1407 -> ~1272 MW and bias -475 -> -187
+with a perfect temperature (linear estimate); all year 1100 -> 1050. So ~90% of the
+remaining error is not temperature (behaviour, large flexible loads, demand response,
+noise), and better weather inputs can only close a small part of the gap. Temperature
+does explain over half of the summer-evening low bias.

@@ -237,3 +237,33 @@ def test_recency_terms_lag_within_the_day():
     # reuses its own temperature, never day a's last hour
     assert np.isclose(x[1, 0], 20.0 - 18.3) and np.isclose(x[4, 0], 30.0 - 18.3)
     assert np.isclose(x[0, 10], 30.0 - 18.3)  # previous-24h max, cooling part
+
+
+def test_nbm_weight_mixes_temperature_and_falls_back_to_hrrr():
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    df = pd.DataFrame(
+        {
+            "t_w": [30.0, 30.0],
+            "nbm_t_w": [34.0, np.nan],
+            "td_w": [20.0, 20.0],
+            "nbm_td_w": [22.0, np.nan],
+        }
+    )
+    saved = load_hybrid.NBM_WEIGHT
+    try:
+        assert np.allclose(load_hybrid.blended_temp(df), [32.0, 30.0])
+        assert np.allclose(load_hybrid.blended_dew(df), [20.0, 20.0])  # v7: HRRR dewpoint
+        load_hybrid.NBM_WEIGHT = 1.0
+        assert np.allclose(load_hybrid.blended_temp(df), [34.0, 30.0])
+        assert np.allclose(load_hybrid.blended_dew(df), [22.0, 20.0])
+        load_hybrid.NBM_SOURCE = "grid"  # hourly grid columns instead of the bulletins
+        g = df.assign(lin_g_t_w=[36.0, 36.0], lin_g_td_w=[24.0, 24.0])
+        assert np.allclose(load_hybrid.blended_temp(g), [36.0, 36.0])
+        assert np.allclose(load_hybrid.blended_dew(g), [24.0, 24.0])
+    finally:
+        load_hybrid.NBM_WEIGHT = saved
+        load_hybrid.NBM_SOURCE = "station"
