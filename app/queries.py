@@ -404,3 +404,72 @@ def da_prices(engine: Engine, start, end) -> pd.DataFrame:
         a=start,
         b=end,
     )
+
+
+def supply_outlook(engine: Engine, start, end) -> pd.DataFrame:
+    """ERCOT's available capacity, load forecast and outages per hour in [start, end)."""
+    df = _df(
+        engine,
+        "SELECT interval_start, available_capacity_mw, load_forecast_mw, outage_mw, "
+        "outage_irr_mw, published_at FROM ercot_supply_outlook "
+        "WHERE interval_start >= :a AND interval_start < :b ORDER BY interval_start",
+        a=start,
+        b=end,
+    )
+    if len(df):
+        df["interval_start"] = pd.to_datetime(df["interval_start"], utc=True)
+    return df.set_index("interval_start")
+
+
+def net_load_and_price_history(engine: Engine, start, end, location: str = "HB_HUBAVG"):
+    """Hourly actual net load (load minus wind and solar output) and mean real-time price."""
+    from pipeline import archive
+
+    load = _df(
+        engine,
+        "SELECT interval_start, load_mw FROM ercot_load "
+        "WHERE resolution_min = 60 AND interval_start >= :a AND interval_start < :b",
+        a=start,
+        b=end,
+    )
+    ren = _df(
+        engine,
+        "SELECT target, interval_start, actual_mw FROM ercot_renewables "
+        "WHERE interval_start >= :a AND interval_start < :b",
+        a=start,
+        b=end,
+    )
+    p = archive.read(engine, "ercot_spp", start, end, "market = 'RT' AND location = :l", l=location)
+    idx = lambda s: pd.to_datetime(s, utc=True)  # noqa: E731
+    load_s = load.set_index(idx(load["interval_start"]))["load_mw"]
+    ren["interval_start"] = idx(ren["interval_start"])
+    wide = ren.pivot_table(index="interval_start", columns="target", values="actual_mw")
+    net = load_s - wide.get("solar", 0) - wide.get("wind", 0)
+    rt = p.assign(h=idx(p["interval_start"]).dt.floor("h")).groupby("h")["price"].mean()
+    return net.dropna(), rt
+
+
+def operating_plants(engine: Engine, on: date) -> pd.DataFrame:
+    """Wind and solar plants operating on ``on`` (EIA-860M), one row per plant and type."""
+    return _df(
+        engine,
+        "SELECT plant_id, max(plant_name) AS name, target, sum(capacity_mw) AS mw, "
+        "avg(lat) AS lat, avg(lon) AS lon FROM eia_generator "
+        "WHERE lat IS NOT NULL AND (online_month IS NULL OR online_month <= :d) "
+        "AND (retired_month IS NULL OR retired_month > :d) "
+        "GROUP BY plant_id, target ORDER BY mw DESC",
+        d=on,
+    )
+
+
+def hrrr_for_hours(engine: Engine, start, end) -> pd.DataFrame:
+    """Newest HRRR value per weather point and hour in [start, end)."""
+    return _df(
+        engine,
+        "SELECT DISTINCT ON (point, valid_time) point, valid_time, run_time, temp_c, "
+        "wind_speed_80m, ghi_wm2 FROM weather_forecast "
+        "WHERE source = 'hrrr' AND valid_time >= :a AND valid_time < :b "
+        "ORDER BY point, valid_time, run_time DESC",
+        a=start,
+        b=end,
+    )

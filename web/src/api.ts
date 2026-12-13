@@ -146,3 +146,47 @@ export const qs = (params: Record<string, string | number | undefined>) =>
   new URLSearchParams(
     Object.entries(params).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]),
   ).toString()
+
+export type RiskLevel = 'normal' | 'elevated' | 'high'
+export interface PriceRiskRow {
+  t: string
+  label: string
+  level: RiskLevel
+  reasons: string[]
+  load: number | null
+  solar: number | null
+  wind: number | null
+  net: number | null
+  available: number | null
+  cushion: number | null
+  outage: number | null
+  da: number | null
+  similar_share: number | null
+  similar_median: number | null
+  similar_n: number
+  similar_low: number | null
+  similar_high: number | null
+}
+export interface PriceRisk {
+  day: string
+  rows: PriceRiskRow[]
+  counts: Record<RiskLevel, number>
+  worst: RiskLevel
+  tightest: { label: string; cushion: number } | null
+  history_hours: number
+  spike_price: number
+  thresholds: { elevated_share: number; high_share: number; elevated_cushion: number; high_cushion: number }
+  supply_published: string | null
+  prices_published: boolean
+}
+
+export interface MapFarm { id: number; name: string; type: 'wind' | 'solar'; mw: number; lat: number; lon: number; point: string }
+export interface TexasMap {
+  farms: MapFarm[]
+  points: { name: string; lat: number; lon: number; zone: string; role: string }[]
+  hours: string[]
+  labels: string[]
+  weather: Record<string, { temp_f: (number | null)[]; wind: (number | null)[]; ghi: (number | null)[] }>
+  weather_run: string | null
+  hubs: { code: string; name: string; price: number | null; change: number | null; lat: number; lon: number }[]
+}

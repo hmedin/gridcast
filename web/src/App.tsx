@@ -6,6 +6,8 @@ import { GridTightness } from './components/GridTightness'
 import { NetLoad } from './components/NetLoad'
 import { Outlook } from './components/Outlook'
 import { Prices } from './components/Prices'
+import { PriceRisk } from './components/PriceRisk'
+import { TexasMap } from './components/TexasMap'
 import { Batteries, RightNow } from './components/RightNow'
 import { Scorecard } from './components/Scorecard'
 import { StatusChips } from './components/StatusChips'
@@ -27,6 +29,8 @@ export default function App() {
           <Scorecard />
           <Outlook />
         </div>
+        <PriceRisk />
+        <TexasMap />
         <RightNow />
         <div className="row">
           <NetLoad />

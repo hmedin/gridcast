@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from app import locations
+from pipeline.config import CT, UTC
 
 TARGETS = ("load", "solar", "wind")
 FRESHNESS = {  # job -> (label, late after min, stale after min)
@@ -412,4 +413,154 @@ def grid_conditions(df: pd.DataFrame) -> dict:
         },
         "rows": records(out.rename_axis("t").reset_index()),
         "thresholds": {"eea1": PRC_EEA1_MW, "tight": PRC_TIGHT_MW},
+    }
+
+
+def price_risk(
+    day, hours, fc: pd.DataFrame, supply: pd.DataFrame, da: pd.DataFrame, table, pr
+) -> dict:
+    """Hourly price-risk rows for one operating day, with the evidence behind each level."""
+    idx = pd.DatetimeIndex(hours).tz_convert(UTC)
+    fc = fc.reindex(idx)
+    sup = supply.reindex(idx) if len(supply) else pd.DataFrame(index=idx)
+    hub = da[da["location"] == "HB_HUBAVG"] if len(da) else da
+    da_s = (
+        hub.set_index(pd.to_datetime(hub["interval_start"], utc=True))["price"].reindex(idx)
+        if len(hub)
+        else pd.Series(index=idx, dtype=float)
+    )
+    rows = []
+    for t, label in zip(idx, hour_labels(pd.Series(idx.tz_convert(CT))), strict=True):
+        load = fc["load"].get(t) if "load" in fc else None
+        solar = fc["solar"].get(t) if "solar" in fc else None
+        wind = fc["wind"].get(t) if "wind" in fc else None
+        net = None if any(pd.isna(v) for v in (load, solar, wind)) else load - solar - wind
+        avail = sup["available_capacity_mw"].get(t) if "available_capacity_mw" in sup else None
+        sload = sup["load_forecast_mw"].get(t) if "load_forecast_mw" in sup else None
+        cushion = (
+            None
+            if avail is None or sload is None or pd.isna(avail) or pd.isna(sload)
+            else avail - sload
+        )
+        sim = pr.similar_hours(table, net)
+        lv, why = pr.level(cushion, sim.share)
+        rows.append(
+            {
+                "t": t.isoformat(),
+                "label": label,
+                "level": lv,
+                "reasons": why,
+                "load": clean(load),
+                "solar": clean(solar),
+                "wind": clean(wind),
+                "net": clean(net),
+                "available": clean(avail),
+                "cushion": clean(cushion),
+                "outage": clean(sup["outage_mw"].get(t)) if "outage_mw" in sup else None,
+                "da": clean(da_s.get(t)),
+                "similar_share": clean(sim.share),
+                "similar_median": clean(sim.median),
+                "similar_n": sim.n,
+                "similar_low": clean(sim.low_mw),
+                "similar_high": clean(sim.high_mw),
+            }
+        )
+    counts = {k: sum(r["level"] == k for r in rows) for k in pr.LEVELS}
+    worst = next((k for k in reversed(pr.LEVELS) if counts[k]), "normal")
+    tight = min(
+        (r for r in rows if r["cushion"] is not None), key=lambda r: r["cushion"], default=None
+    )
+    published = sup["published_at"].dropna().max() if "published_at" in sup else None
+    return {
+        "day": day.isoformat(),
+        "rows": rows,
+        "counts": counts,
+        "worst": worst,
+        "tightest": None
+        if tight is None
+        else {"label": tight["label"], "cushion": tight["cushion"]},
+        "history_hours": int(table["n"].sum()) if len(table) else 0,
+        "spike_price": pr.SPIKE_PRICE,
+        "thresholds": {
+            "elevated_share": pr.ELEVATED_SHARE,
+            "high_share": pr.HIGH_SHARE,
+            "elevated_cushion": pr.ELEVATED_CUSHION_MW,
+            "high_cushion": pr.HIGH_CUSHION_MW,
+        },
+        "supply_published": clean(published),
+        "prices_published": bool(da_s.notna().any()),
+    }
+
+
+# Hubs are averages over many nodes; on the map each sits at a representative city.
+HUB_SITES = {
+    "HB_HOUSTON": (29.76, -95.37),
+    "HB_NORTH": (32.78, -96.80),
+    "HB_SOUTH": (29.42, -98.49),
+    "HB_WEST": (31.99, -102.08),
+    "HB_PAN": (35.22, -101.83),
+}
+
+
+def _rounded(s: pd.Series, digits: int) -> list:
+    return [clean(round(float(v), digits)) if pd.notna(v) else None for v in s]
+
+
+def _labels(hours: list[str]) -> list[str]:
+    if not hours:
+        return []
+    return list(hour_labels(pd.Series(pd.to_datetime(hours, utc=True).tz_convert(CT))))
+
+
+def texas_map(plants: pd.DataFrame, wx: pd.DataFrame, hubs: list[dict], points, nearest) -> dict:
+    """Plants with their nearest weather point, and that point's hourly forecast."""
+    farms = []
+    if len(plants):
+        near = nearest(plants["lat"].to_numpy(float), plants["lon"].to_numpy(float), points)
+        for r, pt in zip(plants.itertuples(index=False), near, strict=True):
+            farms.append(
+                {
+                    "id": int(r.plant_id),
+                    "name": r.name,
+                    "type": r.target,
+                    "mw": round(float(r.mw), 1),
+                    "lat": round(float(r.lat), 3),
+                    "lon": round(float(r.lon), 3),
+                    "point": str(pt),
+                }
+            )
+    hours: list[str] = []
+    series: dict[str, dict[str, list]] = {}
+    run = None
+    if len(wx):
+        wx = wx.assign(valid_time=pd.to_datetime(wx["valid_time"], utc=True))
+        hours_idx = sorted(wx["valid_time"].unique())
+        hours = [pd.Timestamp(h).isoformat() for h in hours_idx]
+        run = clean(pd.to_datetime(wx["run_time"], utc=True).max())
+        for name, g in wx.groupby("point"):
+            g = g.set_index("valid_time").reindex(hours_idx)
+            series[str(name)] = {
+                "temp_f": [
+                    clean(round(v * 9 / 5 + 32, 1)) if pd.notna(v) else None for v in g["temp_c"]
+                ],
+                "wind": [clean(round(v, 1)) if pd.notna(v) else None for v in g["wind_speed_80m"]],
+                "ghi": [clean(round(v)) if pd.notna(v) else None for v in g["ghi_wm2"]],
+            }
+    return {
+        "farms": farms,
+        "points": [
+            {"name": p.name, "lat": p.lat, "lon": p.lon, "zone": p.zone, "role": p.role}
+            for p in points
+        ],
+        "hours": hours,
+        "labels": list(hour_labels(pd.Series(pd.to_datetime(hours, utc=True).tz_convert(CT))))
+        if hours
+        else [],
+        "weather": series,
+        "weather_run": run,
+        "hubs": [
+            {**h, "lat": HUB_SITES[h["code"]][0], "lon": HUB_SITES[h["code"]][1]}
+            for h in hubs
+            if h["code"] in HUB_SITES
+        ],
     }

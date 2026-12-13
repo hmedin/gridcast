@@ -212,3 +212,72 @@ def test_scorecard_carries_potential_basis_for_solar_only():
     assert solar["ercot"] == 1000.0 and solar["potential"]["ercot"] == 600.0
     load = service.scorecard_entry("load", err.assign(mape=[1.0, 2.0]), empty)
     assert load["potential"] is None and load["ercot"] == 1.5
+
+
+def test_price_risk_rows_join_forecasts_supply_and_history():
+    import pandas as pd
+
+    from api import service
+    from model import price_risk as pr
+    from pipeline.config import operating_day_hours
+
+    day = pd.Timestamp("2026-07-15").date()
+    hours = operating_day_hours(day)
+    idx = pd.DatetimeIndex(hours).tz_convert("UTC")
+    fc = pd.DataFrame({"load": 70_000.0, "solar": 5_000.0, "wind": 3_000.0}, index=idx)
+    supply = pd.DataFrame(
+        {
+            "available_capacity_mw": 78_000.0,
+            "load_forecast_mw": 70_000.0,
+            "outage_mw": 9_000.0,
+            "published_at": pd.Timestamp("2026-07-14 15:00", tz="UTC"),
+        },
+        index=idx,
+    )
+    hist_idx = pd.date_range("2026-01-01", periods=40, freq="h", tz="UTC")
+    table = pr.spike_table(
+        pd.Series([62_000.0] * 40, index=hist_idx),
+        pd.Series([300.0] * 10 + [40.0] * 30, index=hist_idx),
+    )
+    out = service.price_risk(day, hours, fc, supply, pd.DataFrame(), table, pr)
+    r = out["rows"][0]
+    assert len(out["rows"]) == 24 and r["net"] == 62_000.0 and r["cushion"] == 8_000.0
+    assert r["level"] == "high" and r["similar_share"] == 0.25 and r["similar_n"] == 40
+    assert out["worst"] == "high" and out["counts"]["high"] == 24 and not out["prices_published"]
+
+
+def test_texas_map_assigns_plants_to_points_and_converts_units():
+    import pandas as pd
+
+    from api import service
+    from model.features import nearest_point
+    from pipeline.config import POINTS
+
+    plants = pd.DataFrame(
+        {
+            "plant_id": [1],
+            "name": ["Near Houston"],
+            "target": ["solar"],
+            "mw": [100.0],
+            "lat": [29.8],
+            "lon": [-95.4],
+        }
+    )
+    t = pd.Timestamp("2026-12-13 06:00", tz="UTC")
+    wx = pd.DataFrame(
+        {
+            "point": ["houston"],
+            "valid_time": [t],
+            "run_time": [t - pd.Timedelta(hours=18)],
+            "temp_c": [20.0],
+            "wind_speed_80m": [7.25],
+            "ghi_wm2": [0.0],
+        }
+    )
+    hubs = [{"code": "HB_HOUSTON", "name": "Houston", "price": 25.0, "change": 1.0, "at": None}]
+    out = service.texas_map(plants, wx, hubs, POINTS, nearest_point)
+    assert out["farms"][0]["point"] == "houston"
+    assert out["weather"]["houston"]["temp_f"] == [68.0] and out["weather"]["houston"]["wind"] == [
+        7.2
+    ]
+    assert out["labels"] == ["12 AM"] and out["hubs"][0]["lat"] == 29.76

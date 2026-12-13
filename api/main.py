@@ -227,6 +227,63 @@ def outlook() -> dict:
     return out
 
 
+_spike_cache: dict[date, pd.DataFrame] = {}
+
+
+def spike_history() -> pd.DataFrame:
+    """Past year's spike table, rebuilt once a day (it reads a year of archived prices)."""
+    from model import price_risk as pr
+
+    d = today()
+    if d not in _spike_cache:
+        end = datetime.now(UTC)
+        net, rt = queries.net_load_and_price_history(engine(), end - timedelta(days=365), end)
+        _spike_cache.clear()
+        _spike_cache[d] = pr.spike_table(net, rt)
+    return _spike_cache[d]
+
+
+@app.get("/api/price-risk")
+@cached
+def price_risk() -> dict:
+    """Tomorrow, hour by hour: how tight supply looks and how prices behaved in similar hours."""
+    from model import price_risk as pr
+    from pipeline.config import operating_day_hours
+
+    e = engine()
+    day = today() + timedelta(days=1)
+    hours = operating_day_hours(day)
+    end = hours[-1] + timedelta(hours=1)
+    return service.price_risk(
+        day,
+        hours,
+        queries.ercot_latest_forecasts(e, hours[0], end),
+        queries.supply_outlook(e, hours[0], end),
+        queries.da_prices(e, hours[0], end),
+        spike_history(),
+        pr,
+    )
+
+
+@app.get("/api/map")
+@cached
+def texas_map() -> dict:
+    """Wind and solar plants, tomorrow's HRRR forecast at the weather points, hub prices."""
+    from model.features import nearest_point
+    from pipeline.config import POINTS, operating_day_hours
+
+    e = engine()
+    day = today() + timedelta(days=1)
+    hours = operating_day_hours(day)
+    return service.texas_map(
+        queries.operating_plants(e, day),
+        queries.hrrr_for_hours(e, hours[0], hours[-1] + timedelta(hours=1)),
+        service.hub_prices(queries.hub_prices(e)),
+        POINTS,
+        nearest_point,
+    )
+
+
 @app.get("/api/now")
 @cached
 def now() -> dict:

@@ -3,6 +3,8 @@ import { ago } from '../format'
 
 const LINKS = [
   ['scorecard', 'Scorecard'],
+  ['risk', 'Price risk'],
+  ['map', 'Map'],
   ['now', 'Now'],
   ['net-load', 'Grid'],
   ['forecast', 'Forecast'],
