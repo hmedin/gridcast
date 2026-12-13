@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from db.models import (
     ErcotForecastLatest,
     ErcotForecastSnapshot,
+    ErcotFuelMix,
     ErcotLoad,
     ErcotRenewables,
     ErcotSpp,
@@ -36,6 +37,7 @@ from db.session import get_engine
 from db.upsert import dedupe, upsert
 from pipeline import ercot, weather
 from pipeline import ercot_history as eh
+from pipeline import fuel_mix_history as fmh
 from pipeline.config import CT, TARGETS, UTC, issue_time, operating_day_hours
 from pipeline.jobs import job_run, log, setup_logging, with_retries
 
@@ -134,6 +136,26 @@ def backfill_prices(engine: Engine, start: date, end: date) -> None:
                 log.info("prices %s %s: %s rows (daily)", market, d, len(rows))
             except Exception as exc:  # noqa: BLE001
                 _gap(engine, f"spp_{market} {d}", exc)
+
+
+def backfill_fuel_mix(engine: Engine, start: date, end: date) -> None:
+    """15-minute generation by fuel from ERCOT's yearly spreadsheet (about monthly)."""
+    for year in range(start.year, end.year + 1):
+        try:
+            path = with_retries(fmh.fetch_year, year)
+            sheets = fmh.month_sheets(path, start, end)
+        except Exception as exc:  # noqa: BLE001
+            _gap(engine, f"fuel_mix {year}", exc)
+            continue
+        for df in sheets:
+            month = pd.to_datetime(df["Date"]).min().strftime("%Y-%m")
+            try:
+                rows = fmh.sheet_rows(df)
+                with engine.begin() as conn:
+                    upsert(conn, ErcotFuelMix, dedupe(rows, ["interval_start", "fuel"]))
+                log.info("fuel mix %s: %s rows", month, len(rows))
+            except Exception as exc:  # noqa: BLE001
+                _gap(engine, f"fuel_mix {month}", exc)
 
 
 def snapshot_days_done(engine: Engine, start: date, end: date) -> set[date]:
@@ -319,6 +341,7 @@ def main() -> None:
     p.add_argument("--skip-ercot", action="store_true")
     p.add_argument("--skip-hrrr", action="store_true")
     p.add_argument("--prices", action="store_true", help="also backfill RT and DA prices")
+    p.add_argument("--fuel-mix", action="store_true", help="also backfill fuel mix")
     p.add_argument(
         "--yield-to-live",
         action="store_true",
@@ -336,6 +359,8 @@ def main() -> None:
                 backfill_ercot(engine, api, a.start, a.end)
         if a.prices:
             backfill_prices(engine, a.start, a.end)
+        if a.fuel_mix:
+            backfill_fuel_mix(engine, a.start, a.end)
         if not a.skip_hrrr:
             backfill_hrrr(engine, a.start, a.end, a.parallel, a.yield_to_live)
 

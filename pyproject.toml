@@ -30,6 +30,7 @@ dependencies = [
     # Dashboard
     "streamlit>=1.36",
     "plotly>=5.20",
+    "openpyxl>=3.1", # reads ERCOT's yearly fuel-mix spreadsheet (history for the EV panel)
 ]
 
 [dependency-groups]
