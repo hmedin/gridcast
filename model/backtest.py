@@ -148,6 +148,14 @@ def main() -> None:
 
     end = a.end or datetime.now(CT).date() - timedelta(days=1)
     test_days = [a.start + timedelta(days=k) for k in range((end - a.start).days)]
+    from model import data as model_data
+
+    if a.nbm_grid:
+        features.USE_NBM_GRID = True
+        model_data.EXTRA_SOURCES.add("nbmgrid")
+    if a.ecmwf:
+        features.USE_ECMWF = True
+        model_data.EXTRA_SOURCES.add("ecmwf_om")
     h = load_history(get_engine(), a.start - train.TRAIN_WINDOW, end)
     if a.no_plants:
         h.plants = h.plants.iloc[0:0]
@@ -170,10 +178,7 @@ def main() -> None:
         train.HALF_LIFE_DAYS = {}
     if a.no_nbm:
         features.USE_NBM = False
-    if a.nbm_grid:
-        features.USE_NBM_GRID = True
-    if a.ecmwf:
-        features.USE_ECMWF = True
+
     global USE_ZONES, USE_WIND_REGIONS
     if a.zones:
         USE_ZONES = True

@@ -41,6 +41,19 @@ def _utc(df: pd.DataFrame, *cols: str) -> pd.DataFrame:
     return df
 
 
+# Experimental weather sources, loaded only when a backtest switch asks for them
+# (they're large; the live issue on the small server must not pull them).
+EXTRA_SOURCES: set[str] = set()  # subset of {"nbmgrid", "ecmwf_om"}
+
+
+def _extra(engine: Engine, source: str, a, b) -> pd.DataFrame:
+    cols = ["run_time", "point", "valid_time", *WEATHER_VARS]
+    if source not in EXTRA_SOURCES:
+        return pd.DataFrame(columns=cols)
+    df = archive.read(engine, "weather_forecast", a, b, "source = :source", source=source)
+    return _utc(df.reindex(columns=cols), "run_time", "valid_time")
+
+
 def load_history(engine: Engine, start: date, end: date) -> History:
     """Everything needed to build features for operating days [start, end)."""
     a = operating_day_hours(start - timedelta(days=WARMUP_DAYS))[0]
@@ -72,18 +85,8 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         "run_time",
         "valid_time",
     )
-    nbm_grid = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbmgrid")
-    nbm_grid = _utc(
-        nbm_grid.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
-        "run_time",
-        "valid_time",
-    )
-    ecmwf = archive.read(engine, "weather_forecast", a, b, "source = :source", source="ecmwf_om")
-    ecmwf = _utc(
-        ecmwf.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
-        "run_time",
-        "valid_time",
-    )
+    nbm_grid = _extra(engine, "nbmgrid", a, b)
+    ecmwf = _extra(engine, "ecmwf_om", a, b)
     nbm = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbm")
     nbm = _utc(
         nbm.reindex(
