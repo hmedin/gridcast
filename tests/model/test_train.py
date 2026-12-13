@@ -71,3 +71,11 @@ def test_balance_reaches_the_regional_wind_models():
 
 def test_v4_uses_balance_for_solar_only():
     assert train.BALANCE_TARGETS == {"solar"}
+
+
+def test_v6_nbm_grid_only_for_solar():
+    from model import data, features
+
+    assert train.VERSION == "lgbm-v6"
+    assert features.USE_NBM_GRID and features.NBM_GRID_TARGETS == {"solar"}
+    assert "nbmgrid" in data.EXTRA_SOURCES

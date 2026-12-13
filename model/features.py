@@ -257,7 +257,8 @@ def nbm_features(nbm: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.Da
 # NBM gridded forecasts (pipeline.nbm_grid) as a second model's aggregate drivers,
 # prefixed g_ (A/B with backtest --nbm-grid). The backfill stores only runs whose last
 # needed hour was posted before issue time, so no extra delay is applied here.
-USE_NBM_GRID = False
+USE_NBM_GRID = True  # v6: NBM grid drivers for solar
+NBM_GRID_TARGETS = {"solar"}  # backtests: clearly better for solar and wind, holdout only for solar
 # ECMWF screening data (pipeline.ecmwf_screen), same drivers prefixed e_ (--ecmwf).
 USE_ECMWF = True  # v3: ECMWF open-data wind (pipeline.ecmwf)
 ECMWF_TARGETS = {"wind"}  # the screen helped only wind
@@ -355,7 +356,7 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     f["sun_elev"] = sun_elevation(hours)
     if USE_HEAT and target == "load":
         f = pd.concat([f, heat_features(h.weather, run, hours)], axis=1)
-    if USE_NBM_GRID:
+    if USE_NBM_GRID and target in NBM_GRID_TARGETS:
         f = pd.concat([f, grid_features(h.nbm_grid, day, hours, weights, "g_")], axis=1)
     if USE_ECMWF and target in ECMWF_TARGETS:
         f = pd.concat([f, grid_features(h.ecmwf, day, hours, weights, "e_")], axis=1)

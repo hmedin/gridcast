@@ -203,6 +203,26 @@ def backfill(engine, start: date, end: date, parallel: int = 4) -> None:
             log.info("nbmgrid %s: %d rows (%d/%d)", d, len(rows), i, len(todo))
 
 
+def run_live(engine, workers: int = 2) -> None:
+    """Store tomorrow's NBM grid run (D-1 12Z, posted ~7:10 AM CST / 8:10 CDT; else
+    06Z) for the issue job. Idempotent; scheduled twice before the 9:40 issue."""
+    from pipeline.config import CT
+    from pipeline.jobs import job_run, run_step
+    from pipeline.nbm import _s3
+
+    day = datetime.now(UTC).astimezone(CT).date() + timedelta(days=1)
+
+    def step() -> int:
+        rows = dedupe(fetch_day(_s3(), day, workers), ["source", "run_time", "point", "valid_time"])
+        if not rows:
+            raise RuntimeError(f"no NBM grid run for {day} posted yet")
+        with engine.begin() as conn:
+            return upsert(conn, WeatherForecast, rows)
+
+    with job_run(engine, "nbmgrid") as problems:
+        run_step(engine, "nbmgrid", f"nbmgrid {day}", problems, step)
+
+
 def main() -> None:
     from db.session import get_engine
 

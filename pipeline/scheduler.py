@@ -42,13 +42,21 @@ def build_scheduler() -> BlockingScheduler:
     # Lock tomorrow's forecast before 10:00 CT (three tries; a done day is skipped),
     # snapshot ERCOT's day-ahead forecast just after 10:00, grade hourly.
     from model import grade, issue
-    from pipeline import ecmwf, nbm, wind_region
+    from pipeline import ecmwf, nbm, nbm_grid, wind_region
 
     for hour, minute in ((8, 15), (9, 20)):
         sched.add_job(
             lambda: nbm.run_live(engine),
             CronTrigger(hour=hour, minute=minute, timezone=CT),
             id=f"nbm_{hour}{minute:02d}",
+            misfire_grace_time=600,
+        )
+    # NBM grid 12Z run of D-1 (posted ~7:10 AM CST): solar input (v6).
+    for hour, minute in ((8, 40), (9, 28)):
+        sched.add_job(
+            lambda: nbm_grid.run_live(engine),
+            CronTrigger(hour=hour, minute=minute, timezone=CT),
+            id=f"nbmgrid_{hour}{minute:02d}",
             misfire_grace_time=600,
         )
     # ECMWF 00Z run (posted ~1:30 AM CT): wind input for models that use it.

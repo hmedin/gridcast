@@ -193,6 +193,7 @@ def main() -> None:
     p.add_argument("--wind-regions", action="store_true", help="wind as the sum of region models")
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
+    p.add_argument("--no-nbm-grid", action="store_true", help="drop NBM grid drivers (v5)")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
@@ -239,7 +240,10 @@ def main() -> None:
 
     if a.nbm_grid:
         features.USE_NBM_GRID = True
+        features.NBM_GRID_TARGETS = features.NBM_GRID_TARGETS | {a.target}
         model_data.EXTRA_SOURCES.add("nbmgrid")
+    if a.no_nbm_grid:
+        features.NBM_GRID_TARGETS = features.NBM_GRID_TARGETS - {a.target}
     if a.heat:
         features.USE_HEAT = True
     if a.balance:

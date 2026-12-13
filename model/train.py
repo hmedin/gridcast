@@ -52,10 +52,11 @@ BALANCE_TARGETS: set[str] = {"solar"}
 # a time trend (model.load_hybrid). v5. Backtest switches --load-hybrid / --no-load-hybrid.
 LOAD_HYBRID = True
 BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
-# v5: load blend with a ridge+trend hybrid (2026-12-13); v4: grid-balance features for
+# v6: NBM grid drivers for solar (2026-12-13); v5: load blend with a ridge+trend
+# hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v5"
+VERSION = "lgbm-v6"
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:
