@@ -67,7 +67,22 @@ def build_scheduler() -> BlockingScheduler:
         id="eia_plants_weekly",
         misfire_grace_time=3600,
     )
+    # Weekly: back up locked forecasts, ERCOT snapshots and grades to the bucket.
+    sched.add_job(
+        lambda: _backup(engine),
+        CronTrigger(day_of_week="sun", hour=4, minute=30, timezone=CT),
+        id="backup_weekly",
+        misfire_grace_time=3600,
+    )
     return sched
+
+
+def _backup(engine) -> None:
+    from pipeline import backup
+    from pipeline.jobs import job_run
+
+    with job_run(engine, "backup_weekly"):
+        backup.run(engine)
 
 
 def _plants(engine) -> None:

@@ -1,0 +1,11 @@
+[Unit]
+Description=Reboot the gridcast server on the first Sunday of each month, 3:15 AM Central
+
+[Timer]
+# First Sunday: a Sunday that falls on day 1-7. 3:15 CT sits between the night's
+# jobs (archive 3:40, backup Sunday 4:30); the worker and API restart on boot.
+OnCalendar=Sun *-*-01..07 03:15:00 America/Chicago
+Persistent=false
+
+[Install]
+WantedBy=timers.target

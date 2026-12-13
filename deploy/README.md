@@ -36,3 +36,7 @@ sudo journalctl -u gridcast-worker -f      # live logs
 free -m                                    # memory and swap use
 ```
 The `job_run` and `job_gap` tables in Supabase show every run and any data gaps.
+
+## Maintenance
+- **Monthly reboot:** `gridcast-reboot.timer` reboots the server at 3:15 AM Central on the first Sunday of each month, so kernel and library updates take effect. The worker and API start again on boot. Next run: `systemctl list-timers gridcast-reboot.timer`.
+- **Weekly backup:** every Sunday at 4:30 AM Central the worker copies the locked forecasts, ERCOT's issue-time snapshots and the grades to `backups/<date>/` in the bucket, checks each file, and keeps the newest 8. Run one by hand with `uv run python -m pipeline.backup`.

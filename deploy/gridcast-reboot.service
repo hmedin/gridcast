@@ -1,0 +1,6 @@
+[Unit]
+Description=gridcast monthly maintenance reboot (applies kernel and library updates)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl reboot

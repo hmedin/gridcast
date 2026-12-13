@@ -82,7 +82,10 @@ run_as_service uv run --frozen --no-dev alembic upgrade head
 
 echo "== systemd"
 install -m 644 "$APP/deploy/gridcast-worker.service" /etc/systemd/system/gridcast-worker.service
+install -m 644 "$APP/deploy/gridcast-reboot.service" /etc/systemd/system/gridcast-reboot.service
+install -m 644 "$APP/deploy/gridcast-reboot.timer" /etc/systemd/system/gridcast-reboot.timer
 systemctl daemon-reload
+systemctl enable --now gridcast-reboot.timer
 systemctl enable gridcast-worker
 systemctl restart gridcast-worker
 sleep 3
