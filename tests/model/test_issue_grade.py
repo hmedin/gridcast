@@ -64,3 +64,11 @@ def test_day_is_complete_only_with_every_hour():
     full = pd.Series(1.0, index=hours)
     assert complete(full, date(2026, 11, 1))
     assert not complete(full.iloc[:-1], date(2026, 11, 1))
+
+
+def test_capacity_for_nmae_reads_hsl_not_potential():
+    from app.queries import renewable_value_sql
+
+    assert renewable_value_sql("hsl") == "hsl_mw AS mw"
+    assert "GREATEST" in renewable_value_sql("potential")
+    assert renewable_value_sql("output") == "actual_mw AS mw"

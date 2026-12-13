@@ -48,6 +48,16 @@ def open_gaps(engine: Engine) -> int:
     )
 
 
+def renewable_value_sql(basis: str) -> str:
+    """Column expression per basis: delivered output, potential (max of output and
+    HSL, before curtailment) or HSL alone (ERCOT's capacity limit, used for nMAE)."""
+    return {
+        "output": "actual_mw AS mw",
+        "potential": "GREATEST(actual_mw, hsl_mw) AS mw",  # GREATEST ignores NULLs in Postgres
+        "hsl": "hsl_mw AS mw",
+    }[basis]
+
+
 def actuals(engine: Engine, target: str, start, end, basis: str = "output") -> pd.Series:
     """Hourly actuals in MW for [start, end), indexed by UTC hour start.
 
@@ -65,11 +75,7 @@ def actuals(engine: Engine, target: str, start, end, basis: str = "output") -> p
         df = _df(
             engine,
             "SELECT interval_start, "
-            + (
-                "GREATEST(actual_mw, hsl_mw) AS mw"  # GREATEST ignores NULLs in Postgres
-                if basis == "potential"
-                else "actual_mw AS mw"
-            )
+            + renewable_value_sql(basis)
             + " FROM ercot_renewables WHERE target = :t"
             " AND interval_start >= :a AND interval_start < :b",
             t=target,

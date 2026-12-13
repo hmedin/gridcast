@@ -95,7 +95,8 @@ def grade_day(engine: Engine, day: date) -> int:
         ranges = (gc["p10_mw"], gc["p90_mw"]) if not gc.empty else None
         cap = None
         if target != "load":
-            hsl = actuals(engine, target, a - timedelta(days=31), a, basis="potential")
+            # nMAE denominator: ERCOT's HSL, the same capacity the backtest uses
+            hsl = actuals(engine, target, a - timedelta(days=31), a, basis="hsl")
             cap = capacity(hsl, day)
         for basis in ("output",) if target == "load" else ("output", "potential"):
             act = actuals(engine, target, a, b, basis=basis)
