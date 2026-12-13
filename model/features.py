@@ -50,6 +50,9 @@ def nearest_point(lat: np.ndarray, lon: np.ndarray, points=POINTS) -> np.ndarray
     return names[np.argmin(a, axis=1)]
 
 
+EIA_LAG_MONTHS = 2
+
+
 def plant_weights(plants: pd.DataFrame, target: str, day: date) -> pd.Series:
     """Share of the ``target`` fleet nearest each weather point, counting only
     generators operating on ``day`` (online before that month, not yet retired).
@@ -58,7 +61,10 @@ def plant_weights(plants: pd.DataFrame, target: str, day: date) -> pd.Series:
         return pd.Series(dtype=float)
     month = pd.Timestamp(day.replace(day=1))
     p = plants[plants["target"] == target]
-    online = pd.to_datetime(p["online_month"]) < month
+    # EIA-860M is published ~2 months after the month it covers: at issue time a plant
+    # that came online in the last 2 months isn't in any file yet.
+    listed = month - pd.DateOffset(months=EIA_LAG_MONTHS)
+    online = pd.to_datetime(p["online_month"]) < listed
     retired = pd.to_datetime(p["retired_month"])
     alive = online & (retired.isna() | (retired > month))
     p = p[alive.to_numpy()]

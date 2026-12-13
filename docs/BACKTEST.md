@@ -15,8 +15,8 @@ Add `--tag` to keep runs apart, and the switches below to repeat an experiment.
 | Target | Metric | gridcast | ERCOT day-ahead | Baseline | Days ≤ ERCOT | 30-day windows won |
 |---|---|---|---|---|---|---|
 | Load | MAPE | 2.38% | **1.78%** | 4.35% | 100 / 345 | 7 / 316 |
-| Solar | MAE | 1,187 MW (3.58% of capacity) | **1,032 MW** (3.12%) | 1,906 MW | 129 / 345 | 71 / 316 |
-| Wind | MAE | 2,058 MW (6.78%) | **1,776 MW** (5.85%) | 4,676 MW | 111 / 345 | 70 / 316 |
+| Solar | MAE | 1,184 MW (3.58% of capacity) | **1,032 MW** (3.12%) | 1,906 MW | 128 / 345 | 73 / 326 |
+| Wind | MAE | 2,064 MW (6.80%) | **1,776 MW** (5.85%) | 4,676 MW | 111 / 345 | 69 / 326 |
 
 - **ERCOT is ahead on all three targets** over the full year. **We beat the baseline on all three by a wide margin**, so the model is learning real structure.
 - **Solar and wind win some stretches.** For example, solar beats ERCOT in March and December, and wind in March and April: about 22% of rolling 30-day windows for each. Load almost never wins.
@@ -91,3 +91,20 @@ windy season.
 better than the baseline. Starting live forecasts now would begin the public 30-day
 record. Each improvement above can then be shown against that record. That decision is
 yours.
+
+
+## Leakage review (2026-12-13)
+
+An independent read-only review of the model, issue, grade and weather code found no
+leakage in the live forecasts and a few small backtest-only leaks, all fixed:
+
+- Load 48 h lags reached one unpublished hour of D-1 next to fall-back DST days: now blank.
+- Plant weights used EIA's current list for past days; plants now count only once EIA
+  would have listed them (~2 months after coming online).
+- Capacity windows included the last 1-2 hours before issue (not posted yet): now end 2 h before.
+- Per-region wind columns could enter the system wind model: excluded.
+- 30-day windows now span 30 calendar days (hence 326 windows, not 316).
+- The 10:02 ERCOT snapshot falls back to ERCOT's API archive if it runs late.
+
+Effect after the fixes (full year): solar 1,187 -> 1,184 MW, wind 2,058 -> 2,064 MW.
+The headline table above uses the fixed numbers.
