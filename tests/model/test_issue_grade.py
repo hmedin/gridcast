@@ -140,3 +140,17 @@ def test_complete_allows_a_missing_hour_only_once_partial_grading_is_allowed():
     assert complete(act, day, allow_partial=True)
     act.iloc[2:8] = np.nan  # too few hours left to grade fairly
     assert not complete(act, day, allow_partial=True)
+
+
+def test_issue_try_skips_while_another_runs(monkeypatch):
+    from model import issue as issue_mod
+
+    calls = []
+    monkeypatch.setattr(issue_mod, "_run_job", lambda engine: calls.append(engine))
+    assert issue_mod._ISSUE_LOCK.acquire(blocking=False)
+    try:
+        issue_mod.run_job("e1")  # an earlier try holds the lock: skipped
+    finally:
+        issue_mod._ISSUE_LOCK.release()
+    issue_mod.run_job("e2")
+    assert calls == ["e2"]

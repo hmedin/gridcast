@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import subprocess
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -327,8 +328,23 @@ def snapshot(engine: Engine, day: date | None = None, now: datetime | None = Non
     return len(rows)
 
 
+_ISSUE_LOCK = threading.Lock()
+
+
 def run_job(engine: Engine) -> None:
-    """Scheduler entry: issue tomorrow, quietly skipping if already issued."""
+    """Scheduler entry: issue tomorrow, quietly skipping if already issued. A try that
+    starts while an earlier one is still running (~5 min each) skips, so two never
+    train at once on the 1 GB server."""
+    if not _ISSUE_LOCK.acquire(blocking=False):
+        log.info("issue: an earlier try is still running; skipping")
+        return
+    try:
+        _run_job(engine)
+    finally:
+        _ISSUE_LOCK.release()
+
+
+def _run_job(engine: Engine) -> None:
     with job_run(engine, "issue") as problems:
         try:
             issue(engine)

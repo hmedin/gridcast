@@ -205,3 +205,31 @@ on its residuals). Temperatures are clipped to the training range.
 Bias -359 MW (was about -800); still lowest on the highest-load hours (1,523 vs
 ERCOT 1,272 MW MAE). 80% range coverage 81.8% (holdout 83.3%). Backtest numbers are
 optimistic; the holdout is the first clean check, and the live record is the test.
+
+## NBM grid (2.5 km National Blend at our 40 points) — lgbm-v6, solar only (2026-12-13)
+
+Full year 2026 (7-day-block bootstrap, vs the live v5 runs):
+
+| Target | Delivered output | Could have produced | Verdict |
+|---|---|---|---|
+| Load | MAPE 1.98% vs 1.99% (−4 MW, −14 to +6) | — | no change |
+| Solar | 851 vs 995 MW (−144, −179 to −110) | 1,237 vs 1,385 MW (−148, −184 to −110) | better on both |
+| Wind | 1,726 vs 1,754 MW (−28, −45 to −10) | 2,236 vs 2,270 MW (−33, −57 to −10) | better on both |
+
+Frozen holdout (Nov–Dec 2025, 61 days):
+
+| Target | Delivered output | Could have produced |
+|---|---|---|
+| Solar | −52 MW (−107 to +6) | −41 MW (−94 to +21) |
+| Wind | +49 MW (−8 to +122) | +57 MW (+1 to +144), worse |
+
+Decision: **solar adopts NBM grid (lgbm-v6)**: a large, clear full-year gain on both
+scores, and the holdout points the same way on both (61 days is too few to be
+significant). **Wind does not**: its holdout is worse on the potential score. This
+is the same holdout rule used for the wind balance features (rejected: holdout
+mixed). Solar vs ERCOT, full year: 851 vs 1,032 MW delivered, 1,237 vs 761 MW could
+have produced, so ERCOT still leads on the fair score.
+
+Live: the server fetches the D-1 12Z NBM grid run at 8:40 and 9:28 CT (posted ~7:10
+CST). Server practice forecast: 4 min 55 s, peak 579 MB. Issue tries that start
+while an earlier one is still running now skip, so two never train at once.
