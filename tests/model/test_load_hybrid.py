@@ -83,3 +83,48 @@ def test_fit_returns_the_blend_only_when_switched_on():
 
 def test_v5_uses_the_load_blend():
     assert train.LOAD_HYBRID and train.VERSION >= "lgbm-v5"
+
+
+def test_bias_correction_applies_to_the_load_blend():
+    df = _frame(120)
+    for c in ("cdh_lag168", "hdh_lag168", "y_lag48", "y_lag168"):
+        df[c] = 0.0
+    saved = set(train.BIAS_CORRECT)
+    try:
+        train.BIAS_CORRECT.add("load")
+        m = train.fit(df, "load")
+        assert hasattr(m[0], "shift") and len(m) == 3  # blend, cols, (a, b)
+        a, b = m[2]
+        plain = train.predict(m[:2], df.head(24), "load")
+        fixed = train.predict(m, df.head(24), "load")
+        assert np.allclose(fixed, plain + a + b * plain)
+    finally:
+        train.BIAS_CORRECT.clear()
+        train.BIAS_CORRECT.update(saved)
+
+
+def test_load_experiment_switches():
+    from model import load_hybrid
+
+    df = _frame(120)
+    for c in ("cdh_lag168", "hdh_lag168", "y_lag48", "y_lag168"):
+        df[c] = 0.0
+    base = load_hybrid.design(df, (0.0, 40.0)).shape[1]
+    saved = (load_hybrid.TREND_BY_HOUR, set(train.BIAS_CORRECT), train.BIAS_BY_HOUR)
+    try:
+        load_hybrid.TREND_BY_HOUR = True
+        assert load_hybrid.design(df, (0.0, 40.0)).shape[1] == base + 6
+        train.BIAS_CORRECT.add("load")
+        train.BIAS_BY_HOUR = True
+        m = train.fit(df, "load")
+        kind, per_block = m[2]
+        assert kind == "hour" and per_block.shape == (6,)
+        head = df.head(24)
+        plain = train.predict(m[:2], head, "load")
+        fixed = train.predict(m, head, "load")
+        assert np.allclose(fixed - plain, per_block[head["hour"].to_numpy(int) // 4])
+    finally:
+        load_hybrid.TREND_BY_HOUR = saved[0]
+        train.BIAS_CORRECT.clear()
+        train.BIAS_CORRECT.update(saved[1])
+        train.BIAS_BY_HOUR = saved[2]

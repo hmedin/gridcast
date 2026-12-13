@@ -79,3 +79,16 @@ def test_v6_nbm_grid_only_for_solar():
     assert train.VERSION == "lgbm-v6"
     assert features.USE_NBM_GRID and features.NBM_GRID_TARGETS == {"solar"}
     assert "nbmgrid" in data.EXTRA_SOURCES
+
+
+def test_load_monotone_constrains_only_degree_hours():
+    cols = ["hour", "cdh", "hdh", "cdh_lag168", "nbm_cdh", "t_w"]
+    assert "monotone_constraints" not in train.params_for("load", cols)
+    saved = train.LOAD_MONOTONE
+    try:
+        train.LOAD_MONOTONE = True
+        p = train.params_for("load", cols)
+        assert p["monotone_constraints"] == [0, 1, 1, 0, 1, 0] and p["objective"] == "huber"
+        assert "monotone_constraints" not in train.params_for("solar", cols)
+    finally:
+        train.LOAD_MONOTONE = saved

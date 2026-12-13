@@ -149,6 +149,13 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
         "switches": {
             "BALANCE_TARGETS": sorted(train.BALANCE_TARGETS),
             "LOAD_HYBRID": train.LOAD_HYBRID,
+            "BIAS_CORRECT": sorted(train.BIAS_CORRECT),
+            "BIAS_BY_HOUR": train.BIAS_BY_HOUR,
+            "LOAD_EXTRA": train.LOAD_EXTRA,
+            "LOAD_MONOTONE": train.LOAD_MONOTONE,
+            "LOAD_HUBER": train.LOAD_HUBER,
+            "TREND_BY_HOUR": __import__("model.load_hybrid").load_hybrid.TREND_BY_HOUR,
+            "HYBRID_WEIGHT": __import__("model.load_hybrid").load_hybrid.HYBRID_WEIGHT,
             "USE_WIND_REGIONS": features.USE_WIND_REGIONS,
             "USE_REGION_HSL": wind_regions.USE_REGION_HSL,
             "HALF_LIFE_DAYS": train.HALF_LIFE_DAYS,
@@ -194,6 +201,12 @@ def main() -> None:
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
     p.add_argument("--no-nbm-grid", action="store_true", help="drop NBM grid drivers (v5)")
+    p.add_argument("--trend-by-hour", action="store_true", help="load: growth per time of day")
+    p.add_argument("--hybrid-weight", type=float, help="load: hybrid share of the blend")
+    p.add_argument("--bias-by-hour", action="store_true", help="bias correction per 4-hour block")
+    p.add_argument("--load-sun", action="store_true", help="load: add sun elevation")
+    p.add_argument("--load-monotone", action="store_true", help="load rises with degree-hours")
+    p.add_argument("--load-huber", action="store_true", help="load: Huber objective (control)")
     p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--heat", action="store_true", help="load: previous-24h temp and heat index")
     p.add_argument(
@@ -254,8 +267,22 @@ def main() -> None:
         train.LOAD_HYBRID = False
     if a.no_balance:
         train.BALANCE_TARGETS = train.BALANCE_TARGETS - {a.target}
-    if a.bias_correct:
+    if a.bias_correct or a.bias_by_hour:
         train.BIAS_CORRECT.add(a.target)
+    if a.bias_by_hour:
+        train.BIAS_BY_HOUR = True
+    from model import load_hybrid
+
+    if a.trend_by_hour:
+        load_hybrid.TREND_BY_HOUR = True
+    if a.hybrid_weight is not None:
+        load_hybrid.HYBRID_WEIGHT = a.hybrid_weight
+    if a.load_sun:
+        train.LOAD_EXTRA = ["sun_elev"]
+    if a.load_monotone:
+        train.LOAD_MONOTONE = True
+    if a.load_huber:
+        train.LOAD_HUBER = True
     if a.no_ecmwf:
         features.USE_ECMWF = False
         model_data.EXTRA_SOURCES.discard("ecmwf")

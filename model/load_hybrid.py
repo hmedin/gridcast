@@ -48,6 +48,12 @@ def day_type(df: pd.DataFrame) -> np.ndarray:
     )
 
 
+# Experiments (backtest switches): growth that differs by time of day, and the share
+# of the hybrid in the blend.
+TREND_BY_HOUR = False
+HYBRID_WEIGHT = 0.5
+
+
 def design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
     n = len(df)
     t = np.clip(blended_temp(df), *t_range)
@@ -61,7 +67,10 @@ def design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
     humid = np.maximum(t - 20.0, 0.0) * td
     season = df[["doy_sin", "doy_cos"]].to_numpy(float)
     trend = np.array([(d - TREND_ORIGIN).days / 365.0 for d in df["day"]])[:, None]
-    return np.column_stack([np.ones(n), h, hd, tg, hinges(day_mean), humid, td, season, trend])
+    cols = [np.ones(n), h, hd, tg, hinges(day_mean), humid, td, season, trend]
+    if TREND_BY_HOUR:
+        cols.append(trend * groups)
+    return np.column_stack(cols)
 
 
 @dataclass
@@ -104,13 +113,13 @@ class LoadBlend:
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
         plain, hybrid = self.parts(df)
-        return 0.5 * (plain + hybrid)
+        return (1 - HYBRID_WEIGHT) * plain + HYBRID_WEIGHT * hybrid
 
     def shift(self, df: pd.DataFrame) -> np.ndarray:
         """How far the blend moves the plain model's forecast; the 80% range
         (quantile models trained like the plain model) is moved by the same amount."""
         plain, hybrid = self.parts(df)
-        return 0.5 * (hybrid - plain)
+        return HYBRID_WEIGHT * (hybrid - plain)
 
 
 def fit(rows: pd.DataFrame, cols: list[str], plain, fit_lgbm) -> LoadBlend:

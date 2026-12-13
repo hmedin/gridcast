@@ -69,7 +69,7 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
         weather += pref("heat_")  # with t_prev24 (via "t_"), only when features.USE_HEAT
         weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
-        return CALENDAR + weather + lags
+        return CALENDAR + weather + lags + [c for c in LOAD_EXTRA if c in columns]
     if target == "solar":
         cols = (
             ["hour", "doy_sin", "doy_cos", "sun_elev"]
@@ -119,6 +119,9 @@ def to_mw(pred: np.ndarray | pd.Series, df: pd.DataFrame, target: str) -> pd.Ser
 
 # Targets whose prediction gets a held-out bias correction (backtest --bias-correct).
 BIAS_CORRECT: set[str] = set()
+# held-out bias per 4-hour block of the day instead of one line (backtest --bias-by-hour)
+BIAS_BY_HOUR = False
+LOAD_EXTRA: list[str] = []  # experiment: e.g. ["sun_elev"] (backtest --load-sun)
 BIAS_DAYS = 30
 
 
@@ -127,7 +130,25 @@ def _fit_model(rows: pd.DataFrame, target: str, cols: list[str], init_score=None
 
     w = recency_weights(rows, target)
     ds = lgb.Dataset(rows[cols], rows["yn"], weight=w, init_score=init_score, free_raw_data=False)
-    return lgb.train(PARAMS, ds, num_boost_round=ROUNDS)
+    return lgb.train(params_for(target, cols), ds, num_boost_round=ROUNDS)
+
+
+# Experiment (backtest --load-monotone): load may only rise with degree-hours, so the
+# trees keep climbing at peak heat instead of flattening.
+LOAD_MONOTONE = False
+# L1 can't take monotone constraints; Huber with a 1 MW threshold is L1 in practice
+# for load errors of hundreds of MW. LOAD_HUBER alone is the control run.
+LOAD_HUBER = False
+MONO_UP = ("cdh", "hdh", "nbm_cdh", "nbm_hdh", "g_cdh", "g_hdh", "e_cdh", "e_hdh")
+
+
+def params_for(target: str, cols: list[str]) -> dict:
+    if target != "load" or not (LOAD_MONOTONE or LOAD_HUBER):
+        return PARAMS
+    p = {**PARAMS, "objective": "huber", "alpha": 1.0}
+    if LOAD_MONOTONE:
+        p["monotone_constraints"] = [1 if c in MONO_UP else 0 for c in cols]
+    return p
 
 
 def bias_line(pred: np.ndarray, actual: np.ndarray) -> tuple[float, float]:
@@ -139,6 +160,13 @@ def bias_line(pred: np.ndarray, actual: np.ndarray) -> tuple[float, float]:
     return float(a), float(b)
 
 
+def hour_bias(pred: np.ndarray, late: pd.DataFrame) -> tuple[str, np.ndarray]:
+    """Mean held-out miss per 4-hour block of the day (0-3, 4-7, ... 20-23)."""
+    miss = late["yn"].to_numpy(float) - pred
+    g = late["hour"].to_numpy(int) // 4
+    return "hour", np.array([np.nanmean(miss[g == k]) if (g == k).any() else 0.0 for k in range(6)])
+
+
 def fit(train: pd.DataFrame, target: str):
     rows = train[train["yn"].notna()]
     cols = feature_columns(target, list(rows.columns))
@@ -146,10 +174,22 @@ def fit(train: pd.DataFrame, target: str):
     if target == "load" and LOAD_HYBRID and rows["cap"].isna().all():
         from model import load_hybrid
 
-        blend = load_hybrid.fit(
-            rows, cols, model, lambda r, c, init: _fit_model(r, target, c, init_score=init)
-        )
-        return blend, cols
+        def fit_blend(r, plain):
+            return load_hybrid.fit(
+                r, cols, plain, lambda rr, c, init: _fit_model(rr, target, c, init_score=init)
+            )
+
+        blend = fit_blend(rows, model)
+        if target not in BIAS_CORRECT:
+            return blend, cols
+        cut = rows["day"].max() - timedelta(days=BIAS_DAYS)
+        early, late = rows[rows["day"] <= cut], rows[rows["day"] > cut]
+        if early["day"].nunique() < 60 or late.empty:
+            return blend, cols
+        held = np.asarray(fit_blend(early, _fit_model(early, target, cols)).predict(late), float)
+        if BIAS_BY_HOUR:
+            return blend, cols, hour_bias(held, late)
+        return blend, cols, bias_line(held, late["yn"].to_numpy(float))
     if target not in BIAS_CORRECT:
         return model, cols
     # A copy trained without the newest BIAS_DAYS forecasts them; its misses on days
@@ -235,8 +275,11 @@ def predict(model_cols, df: pd.DataFrame, target: str) -> pd.Series:
     model, cols, *rest = model_cols
     p = model.predict(df) if hasattr(model, "shift") else model.predict(df[cols])
     if rest:  # held-out bias correction
-        a, b = rest[0]
-        p = p + a + b * p
+        if rest[0][0] == "hour":
+            p = p + rest[0][1][df["hour"].to_numpy(int) // 4]
+        else:
+            a, b = rest[0]
+            p = p + a + b * p
     return to_mw(p, df, target)
 
 
