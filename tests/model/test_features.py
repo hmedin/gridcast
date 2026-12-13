@@ -235,3 +235,28 @@ def test_load_delta_round_trips(monkeypatch):
     t = train.with_target(df, "load")
     assert (t["yn"] == 5_000.0).all()
     assert (train.to_mw(t["yn"].to_numpy(), df, "load") == 60_000.0).all()
+
+
+def test_nbm_features_use_only_runs_posted_before_issue():
+    from model.features import nbm_features
+
+    day = date(2026, 7, 15)
+    hours = operating_day_hours(day)
+    cutoff = pd.Timestamp(issue_time(day))
+    valid = pd.date_range(
+        hours[0] - pd.Timedelta(hours=3), hours[-1] + pd.Timedelta(hours=3), freq="3h"
+    )
+    good = pd.DataFrame(
+        {
+            "run_time": cutoff - pd.Timedelta(hours=3),
+            "point": "KDFW",
+            "valid_time": valid,
+            "temp_c": 30.0,
+            "dewpoint_c": 20.0,
+            "cloud_pct": 10.0,
+        }
+    )
+    late = good.assign(run_time=cutoff + pd.Timedelta(minutes=1), temp_c=99.0)
+    out = nbm_features(pd.concat([good, late]), day, hours)
+    assert np.allclose(out["nbm_t_w"], 30.0) and np.allclose(out["nbm_cdh"], 30.0 - 18.3)
+    assert nbm_features(late, day, hours)["nbm_t_w"].isna().all()

@@ -24,6 +24,7 @@ class History:
     ercot: pd.DataFrame  # ERCOT day-ahead snapshots: operating_day, target, interval_start, mw
     plants: pd.DataFrame = field(default_factory=pd.DataFrame)  # EIA-860M wind/solar generators
     zone_load: pd.DataFrame = field(default_factory=pd.DataFrame)  # hourly MW, one column per zone
+    nbm: pd.DataFrame = field(default_factory=pd.DataFrame)  # NBM station rows (pipeline.nbm)
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -68,6 +69,14 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         "run_time",
         "valid_time",
     )
+    nbm = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbm")
+    nbm = _utc(
+        nbm.reindex(
+            columns=["run_time", "point", "valid_time", "temp_c", "dewpoint_c", "cloud_pct"]
+        ),
+        "run_time",
+        "valid_time",
+    )
     ercot = _utc(
         _q(
             engine,
@@ -107,6 +116,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         weather=weather,
         ercot=ercot,
         zone_load=zone_load,
+        nbm=nbm,
     )
 
 

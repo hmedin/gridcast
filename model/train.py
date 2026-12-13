@@ -43,7 +43,7 @@ LOAD_TARGET = "mw"
 RANGE_QUANTILES = (0.1, 0.9)
 RANGE_ROUNDS = 300
 TRAIN_WINDOW = timedelta(days=365)
-VERSION = "lgbm-v1"
+VERSION = "lgbm-v2"  # v2: NBM station forecasts added to load (2026-12-13)
 
 
 def feature_columns(target: str, columns: list[str]) -> list[str]:
@@ -53,7 +53,7 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
     lags = ["y_lag48", "y_lag168"]
     morning = [c for c in ("y_morn_mean", "y_morn_last") if c in columns]
     if target == "load":
-        weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"]
+        weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
         return CALENDAR + weather + lags
     if target == "solar":
         return ["hour", "doy_sin", "doy_cos", "sun_elev"] + pref("ghi_", "cc_") + lags + morning

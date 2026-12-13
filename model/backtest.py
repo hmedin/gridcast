@@ -122,6 +122,7 @@ def main() -> None:
     p.add_argument("--load-delta", action="store_true", help="learn load as change from D-7")
     p.add_argument("--linear-tree", action="store_true", help="linear models in tree leaves")
     p.add_argument("--zones", action="store_true", help="load as the sum of per-zone models")
+    p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
     p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
     p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
@@ -153,6 +154,8 @@ def main() -> None:
         train.HALF_LIFE_DAYS = {**train.HALF_LIFE_DAYS, a.target: a.half_life}
     if a.no_half_life:
         train.HALF_LIFE_DAYS = {}
+    if a.no_nbm:
+        features.USE_NBM = False
     if a.zones:
         global USE_ZONES
         USE_ZONES = True

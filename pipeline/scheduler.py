@@ -42,7 +42,15 @@ def build_scheduler() -> BlockingScheduler:
     # Lock tomorrow's forecast before 10:00 CT (three tries; a done day is skipped),
     # snapshot ERCOT's day-ahead forecast just after 10:00, grade hourly.
     from model import grade, issue
+    from pipeline import nbm
 
+    for hour, minute in ((8, 15), (9, 20)):
+        sched.add_job(
+            lambda: nbm.run_live(engine),
+            CronTrigger(hour=hour, minute=minute, timezone=CT),
+            id=f"nbm_{hour}{minute:02d}",
+            misfire_grace_time=600,
+        )
     for minute in (40, 47, 54):
         sched.add_job(
             lambda: issue.run_job(engine),

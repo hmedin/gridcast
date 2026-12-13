@@ -180,6 +180,47 @@ def load_level(load: pd.Series, day: date) -> float | None:
     return float(w.mean()) if w.notna().sum() >= 24 * LEVEL_DAYS // 2 else None
 
 
+# NBM (National Blend of Models) station forecasts as extra load features. On since
+# lgbm-v2: full-year load MAPE 2.57% -> 2.38% (docs/BACKTEST.md). Off with backtest
+# --no-nbm. Only runs posted before issue time are stored (pipeline.nbm).
+USE_NBM = True
+
+
+def nbm_features(nbm: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.DataFrame:
+    """Zone-weighted NBM temperature and dewpoint for ``day``, interpolated to hourly.
+    All NaN if no NBM run from before issue time covers the day."""
+    from pipeline.nbm import STATIONS
+
+    out = pd.DataFrame(
+        index=hours, columns=["nbm_t_w", "nbm_td_w", "nbm_cdh", "nbm_hdh"], dtype=float
+    )
+    if nbm.empty:
+        return out
+    cutoff = pd.Timestamp(issue_time(day))
+    runs = nbm.loc[nbm["run_time"] < cutoff, "run_time"]
+    if runs.empty:
+        return out
+    run = runs.max()
+    if cutoff - run > pd.Timedelta(hours=30):  # stale: not this day's run
+        return out
+    g = nbm[nbm["run_time"] == run]
+    span = pd.date_range(
+        hours[0] - pd.Timedelta(hours=3), hours[-1] + pd.Timedelta(hours=3), freq="h"
+    )
+    for var, col in (("temp_c", "nbm_t_w"), ("dewpoint_c", "nbm_td_w")):
+        wide = g.pivot_table(index="valid_time", columns="point", values=var).reindex(span)
+        wide = wide.interpolate(limit=3, limit_area="inside").reindex(hours)
+        by_zone = wide.T.groupby(lambda c: STATIONS[c]).mean().T
+        w = pd.Series({z: LOAD_ZONE_WEIGHTS[z] for z in by_zone.columns})
+        out[col] = (by_zone * w).sum(axis=1, min_count=1) / w.sum()
+        if var == "temp_c":
+            for z in by_zone.columns:
+                out[f"nbm_t_{z}"] = by_zone[z]
+    out["nbm_cdh"] = (out["nbm_t_w"] - BALANCE_C).clip(lower=0)
+    out["nbm_hdh"] = (BALANCE_C - out["nbm_t_w"]).clip(lower=0)
+    return out
+
+
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     """One row per hour of ``day``: features, the actual (``y``, NaN if not yet known),
     and ``cap`` for solar/wind. None if the day's weather run isn't stored."""
@@ -191,6 +232,8 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     weights = {t: plant_weights(h.plants, t, day) for t in ("wind", "solar")}
     f = pd.concat([calendar_features(hours), weather_features(wx, weights)], axis=1)
     f["sun_elev"] = sun_elevation(hours)
+    if USE_NBM and target == "load":
+        f = pd.concat([f, nbm_features(h.nbm, day, hours)], axis=1)
     y = actual_series(h, target)
     f["y"] = y.reindex(hours).to_numpy()
     if target == "load":

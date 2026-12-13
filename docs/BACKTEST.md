@@ -14,7 +14,7 @@ Add `--tag` to keep runs apart, and the switches below to repeat an experiment.
 
 | Target | Metric | gridcast | ERCOT day-ahead | Baseline | Days ≤ ERCOT | 30-day windows won |
 |---|---|---|---|---|---|---|
-| Load | MAPE | 2.57% | **1.78%** | 4.35% | 76 / 345 | 3 / 316 |
+| Load | MAPE | 2.38% | **1.78%** | 4.35% | 100 / 345 | 7 / 316 |
 | Solar | MAE | 1,187 MW (3.58% of capacity) | **1,032 MW** (3.12%) | 1,906 MW | 129 / 345 | 71 / 316 |
 | Wind | MAE | 2,058 MW (6.78%) | **1,776 MW** (5.85%) | 4,676 MW | 111 / 345 | 70 / 316 |
 
@@ -41,6 +41,7 @@ Each change was kept only if it lowered the full-year error. Lower is better.
 | 6 | Linear models in tree leaves (Huber loss) | Load | 2.57% | 15.1% | ❌ |
 | 7 | Bigger wind trees (63 leaves, 60 per leaf) | Wind | 2,058 | 2,060 | ❌ |
 | 8 | Load as the sum of 8 weather-zone models (`--zones`) | Load | 2.57% | 2.63% | ❌ |
+| 9 | NBM station forecasts (29 Texas airports, NOAA's blended model) added to load | Load | 2.57% | **2.38%** | ✅ live as `lgbm-v2` |
 
 Not tested: averaging several HRRR runs per day. The archive holds one run per day (the
 run a live forecast would use), so this needs a much larger weather download.
