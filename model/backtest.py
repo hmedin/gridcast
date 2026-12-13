@@ -102,7 +102,10 @@ def summary(res: pd.DataFrame, target: str) -> pd.DataFrame:
         )
         s.attrs["range80_mean_width_MW"] = round(float((common["p90"] - common["p10"]).mean()), 0)
     s.attrs["days_beating_ercot"] = int((daily["gridcast"] <= daily["ercot"]).sum())
-    roll = daily.rolling(30).mean().dropna()
+    # 30 calendar days, not 30 scored rows: missing days must not stretch a window
+    cal = daily.set_axis(pd.to_datetime(daily.index))
+    cal = cal.reindex(pd.date_range(cal.index.min(), cal.index.max(), freq="D"))
+    roll = cal.rolling(30, min_periods=20).mean().dropna()
     s.attrs["rolling30_windows_won"] = (
         f"{int((roll['gridcast'] <= roll['ercot']).sum())}/{len(roll)}" if len(roll) else "n/a"
     )

@@ -69,9 +69,16 @@ def test_weighted_temp_uses_zone_weights():
 def test_capacity_only_uses_hsl_before_issue_time():
     day = date(2026, 7, 15)
     issue = pd.Timestamp(issue_time(day))
-    idx = pd.DatetimeIndex([issue - pd.Timedelta(days=40), issue - pd.Timedelta(hours=1), issue])
-    hsl = pd.Series([99_999.0, 30_000.0, 50_000.0], index=idx)
-    assert capacity(hsl, day) == 30_000.0  # too old and at/after issue are ignored
+    idx = pd.DatetimeIndex(
+        [
+            issue - pd.Timedelta(days=40),
+            issue - pd.Timedelta(hours=3),
+            issue - pd.Timedelta(hours=1),  # not yet posted at issue time
+            issue,
+        ]
+    )
+    hsl = pd.Series([99_999.0, 30_000.0, 40_000.0, 50_000.0], index=idx)
+    assert capacity(hsl, day) == 30_000.0  # too old, unposted and after issue are ignored
 
 
 def test_lags_never_reach_past_issue_time():
@@ -281,3 +288,19 @@ def test_region_capacity_only_before_issue():
     hsl = pd.Series(1000.0, index=idx)
     hsl[hsl.index >= cutoff] = 9999.0
     assert region_capacity(hsl, day) == 1000.0
+
+
+def test_load_lag48_never_reads_d_minus_1_next_to_fall_back():
+    from model.features import load_lag
+
+    for day in (date(2026, 11, 1), date(2026, 11, 2)):  # D is 25 h; D-1 is 25 h
+        hours = operating_day_hours(day)
+        frame = pd.DataFrame({"day": day}, index=hours)
+        span = pd.date_range(hours[0] - pd.Timedelta(days=3), hours[-1], freq="h")
+        y = pd.Series(1.0, index=span)
+        vals = load_lag(y, frame, 48)
+        d1_start = operating_day_hours(day - timedelta(days=1))[0]
+        reached = hours - pd.Timedelta(hours=48)
+        assert np.isnan(vals[reached >= d1_start]).all()
+        assert not np.isnan(vals[reached < d1_start]).any()
+        assert (reached >= d1_start).any()  # the DST case really occurs

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from model import train
-from model.features import BALANCE_C
+from model.features import BALANCE_C, load_lag
 from pipeline.config import POINTS
 
 ZONES = ("COAST", "EAST", "FAR_WEST", "NORTH", "NORTH_C", "SOUTHERN", "SOUTH_C", "WEST")
@@ -30,7 +30,7 @@ def zone_frame(state: pd.DataFrame, zone_load: pd.DataFrame, zone: str) -> pd.Da
     f["y"] = y.reindex(idx).to_numpy()
     f["yn"] = f["y"]
     for lag in (48, 168):
-        f[f"y_lag{lag}"] = y.reindex(idx - pd.Timedelta(hours=lag)).to_numpy()
+        f[f"y_lag{lag}"] = load_lag(y, f, lag)
     pts = [p for p in ZONE_POINTS[zone] if f"t_{p}" in f]
     tz = f[[f"t_{p}" for p in pts]].mean(axis=1) if pts else f["t_w"]
     f["t_z"] = tz

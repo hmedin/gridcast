@@ -181,7 +181,8 @@ def weather_features(wx: pd.DataFrame, weights: dict[str, pd.Series] | None = No
 def capacity(hsl: pd.Series, day: date) -> float | None:
     """Fleet capacity proxy for solar/wind: the highest hourly HSL ERCOT reported in
     the 30 days before issue time. Grows with new plants; never looks past issue."""
-    end = pd.Timestamp(issue_time(day))
+    # hours ending after issue - 2h aren't posted yet at issue time
+    end = pd.Timestamp(issue_time(day)) - pd.Timedelta(hours=2)
     window = hsl[(hsl.index >= end - CAPACITY_WINDOW) & (hsl.index < end)]
     m = window.max()
     return float(m) if pd.notna(m) and m > 0 else None
@@ -313,6 +314,20 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     return f
 
 
+def load_lag(y: pd.Series, frame: pd.DataFrame, lag: int) -> np.ndarray:
+    """``y`` ``lag`` hours before each row, blanked where that hour falls on D-1 or
+    later: settled load for D-1 is only published the morning after issue time. A
+    fixed 48 h can reach into D-1 next to a 25-hour (fall-back) day."""
+    idx = frame.index
+    vals = y.reindex(idx - pd.Timedelta(hours=lag)).to_numpy(dtype=float)
+    days = pd.Index(idx.tz_convert(CT).date)  # each hour's operating day
+    starts = {d: operating_day_hours(d - timedelta(days=1))[0] for d in set(days)}
+    d1_start = pd.DatetimeIndex([starts[d] for d in days])
+    late = (idx - pd.Timedelta(hours=lag)) >= d1_start
+    vals[np.asarray(late)] = np.nan
+    return vals
+
+
 def add_lags(frame: pd.DataFrame, h: History, target: str, drivers: list[str]) -> pd.DataFrame:
     """Same-hour values 2 and 7 days earlier, all known before issue time.
 
@@ -325,7 +340,10 @@ def add_lags(frame: pd.DataFrame, h: History, target: str, drivers: list[str]) -
     # Lags in the target's learned units: capacity factor, or load over its level.
     scale = frame["cap"].fillna(1.0)
     for lag in (48, 168):
-        frame[f"y_lag{lag}"] = y.reindex(idx - pd.Timedelta(hours=lag)).to_numpy() / scale
+        if target == "load":
+            frame[f"y_lag{lag}"] = load_lag(y, frame, lag) / scale
+        else:  # solar/wind hourly actuals post within the hour, long before issue
+            frame[f"y_lag{lag}"] = y.reindex(idx - pd.Timedelta(hours=lag)).to_numpy() / scale
     for d in drivers:
         frame[f"{d}_lag168"] = frame[d].reindex(idx - pd.Timedelta(hours=168)).to_numpy()
     return frame

@@ -65,7 +65,7 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         )
     return (
         ["hour", "doy_sin", "doy_cos"]
-        + pref("ws_", "wd_")
+        + [c for c in pref("ws_", "wd_") if "_cap_" not in c]  # per-region: region models only
         + ["ws3_mean"]
         + [c for c in ("ws3_cap",) if c in columns]
         + pref("g_ws", "g_wd")

@@ -163,6 +163,28 @@ def snapshot_rows(latest: pd.DataFrame, day: date, now: datetime) -> list[dict]:
     return out
 
 
+def archive_snapshot_rows(day: date, targets: list[str], now: datetime) -> list[dict]:
+    """Fallback: rebuild the newest-before-issue posting from ERCOT's API archive
+    (the same rule the backfill uses), for targets the live table no longer holds."""
+    from pipeline import ercot_history as eh
+
+    api = eh.api_client()
+    out: list[dict] = []
+    for target in targets:
+        try:
+            raw = eh.fetch_postings(api, target, day - timedelta(days=1))
+            posts = (
+                eh.load_postings(raw) if target == "load" else eh.renewable_postings(raw, target)
+            )
+            rows = eh.day_ahead_snapshot(posts, target, day)
+        except Exception as exc:  # noqa: BLE001 - reported as missing by the caller
+            log.warning("snapshot %s %s: archive fallback failed: %s", day, target, exc)
+            continue
+        log.warning("snapshot %s %s: taken from ERCOT's archive (%d rows)", day, target, len(rows))
+        out += [{**r, "snapshot_at": now, "source": "archive"} for r in rows]
+    return out
+
+
 def snapshot(engine: Engine, day: date | None = None, now: datetime | None = None) -> int:
     """Store ERCOT's day-ahead forecast for tomorrow. Run between 10:00 and the next
     ERCOT posting so the newest posting before issue time is still in the table."""
@@ -179,6 +201,10 @@ def snapshot(engine: Engine, day: date | None = None, now: datetime | None = Non
     for c in ("interval_start", "published_at"):
         latest[c] = pd.to_datetime(latest[c], utc=True)
     rows = snapshot_rows(latest, day, now)
+    missing = sorted(set(TARGETS) - {r["target"] for r in rows})
+    if missing:  # the job ran after ERCOT's next posting replaced the latest table
+        rows += archive_snapshot_rows(day, missing, now)
+        missing = sorted(set(TARGETS) - {r["target"] for r in rows})
     if not rows:
         raise RuntimeError(f"{day}: no ERCOT forecast published before issue time")
     from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -186,6 +212,8 @@ def snapshot(engine: Engine, day: date | None = None, now: datetime | None = Non
     with engine.begin() as conn:  # append-only: an existing snapshot is left as is
         conn.execute(pg_insert(ErcotForecastSnapshot).values(rows).on_conflict_do_nothing())
     log.info("snapshot %s: %d rows", day, len(rows))
+    if missing:
+        raise RuntimeError(f"{day}: no ERCOT forecast before issue time for {', '.join(missing)}")
     return len(rows)
 
 

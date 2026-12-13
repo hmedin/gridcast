@@ -20,7 +20,7 @@ CAPACITY_WINDOW = timedelta(days=30)
 
 
 def region_capacity(hsl: pd.Series, day) -> float | None:
-    end = pd.Timestamp(issue_time(day))
+    end = pd.Timestamp(issue_time(day)) - pd.Timedelta(hours=2)  # not yet posted after this
     m = hsl[(hsl.index >= end - CAPACITY_WINDOW) & (hsl.index < end)].max()
     return float(m) if pd.notna(m) and m > 0 else None
 
