@@ -136,6 +136,7 @@ def main() -> None:
     p.add_argument("--wind-regions", action="store_true", help="wind as the sum of region models")
     p.add_argument("--no-nbm", action="store_true", help="leave NBM out of load (A/B)")
     p.add_argument("--nbm-grid", action="store_true", help="add NBM gridded drivers (g_*)")
+    p.add_argument("--ecmwf", action="store_true", help="add ECMWF screening drivers (e_*)")
     p.add_argument("--leaves", type=int, help="override num_leaves (tuning)")
     p.add_argument("--lr", type=float, help="override learning_rate (tuning)")
     p.add_argument("--rounds", type=int, help="override boosting rounds (tuning)")
@@ -171,6 +172,8 @@ def main() -> None:
         features.USE_NBM = False
     if a.nbm_grid:
         features.USE_NBM_GRID = True
+    if a.ecmwf:
+        features.USE_ECMWF = True
     global USE_ZONES, USE_WIND_REGIONS
     if a.zones:
         USE_ZONES = True

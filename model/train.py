@@ -54,12 +54,12 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
     morning = [c for c in ("y_morn_mean", "y_morn_last") if c in columns]
     if target == "load":
         weather = pref("t_", "td_") + ["cdh", "hdh", "cdh_lag168", "hdh_lag168"] + pref("nbm_")
-        weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh")
+        weather += pref("g_t_", "g_td_", "g_cdh", "g_hdh", "e_t_", "e_td_", "e_cdh", "e_hdh")
         return CALENDAR + weather + lags
     if target == "solar":
         return (
             ["hour", "doy_sin", "doy_cos", "sun_elev"]
-            + pref("ghi_", "cc_", "g_ghi", "g_cc")
+            + pref("ghi_", "cc_", "g_ghi", "g_cc", "e_ghi", "e_cc")
             + lags
             + morning
         )
@@ -68,7 +68,7 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         + [c for c in pref("ws_", "wd_") if "_cap_" not in c]  # per-region: region models only
         + ["ws3_mean"]
         + [c for c in ("ws3_cap",) if c in columns]
-        + pref("g_ws", "g_wd")
+        + pref("g_ws", "g_wd", "e_ws", "e_wd")
         + lags
         + morning
     )

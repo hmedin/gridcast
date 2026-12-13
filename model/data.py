@@ -27,6 +27,7 @@ class History:
     nbm: pd.DataFrame = field(default_factory=pd.DataFrame)  # NBM station rows (pipeline.nbm)
     wind_region: pd.DataFrame = field(default_factory=pd.DataFrame)  # region, actual_mw, hsl_mw
     nbm_grid: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source nbmgrid
+    ecmwf: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source ecmwf_om
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -74,6 +75,12 @@ def load_history(engine: Engine, start: date, end: date) -> History:
     nbm_grid = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbmgrid")
     nbm_grid = _utc(
         nbm_grid.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
+        "run_time",
+        "valid_time",
+    )
+    ecmwf = archive.read(engine, "weather_forecast", a, b, "source = :source", source="ecmwf_om")
+    ecmwf = _utc(
+        ecmwf.reindex(columns=["run_time", "point", "valid_time", *WEATHER_VARS]),
         "run_time",
         "valid_time",
     )
@@ -137,6 +144,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         nbm=nbm,
         wind_region=wind_region,
         nbm_grid=nbm_grid,
+        ecmwf=ecmwf,
     )
 
 
