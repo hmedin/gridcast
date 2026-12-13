@@ -309,3 +309,21 @@ def test_load_lag48_never_reads_d_minus_1_next_to_fall_back():
         assert np.isnan(vals[reached >= d1_start]).all()
         assert not np.isnan(vals[reached < d1_start]).any()
         assert (reached >= d1_start).any()  # the DST case really occurs
+
+
+def test_weather_for_day_keeps_a_variable_that_is_empty_at_one_point():
+    from model.data import WEATHER_VARS, weather_for_day
+
+    day = date(2026, 7, 15)
+    hours = operating_day_hours(day)
+    run = pd.Timestamp(issue_time(day)) - pd.Timedelta(hours=6)
+    rows = []
+    for p in ("a", "b"):
+        for t in hours:
+            r = {"run_time": run, "point": p, "valid_time": t, **dict.fromkeys(WEATHER_VARS, 1.0)}
+            if p == "b":
+                r["cloud_pct"] = np.nan
+            rows.append(r)
+    _, piv = weather_for_day(pd.DataFrame(rows), day, pd.Timedelta(0))
+    assert ("cloud_pct", "b") in piv.columns and piv[("cloud_pct", "b")].isna().all()
+    assert len(piv) == len(hours)

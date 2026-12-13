@@ -170,7 +170,10 @@ def weather_for_day(
     if full.empty:
         return None
     run = full.index.max()
-    piv = w[w["run_time"] == run].pivot_table(
-        index="valid_time", columns="point", values=list(WEATHER_VARS)
+    sel = w[w["run_time"] == run]
+    piv = sel.pivot_table(
+        index="valid_time", columns="point", values=list(WEATHER_VARS), dropna=False
     )
-    return run, piv.reindex(hours)
+    # keep every (variable, point) even when a source left one entirely empty
+    full = pd.MultiIndex.from_product([list(WEATHER_VARS), sorted(sel["point"].unique())])
+    return run, piv.reindex(index=hours, columns=full)
