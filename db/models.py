@@ -74,6 +74,25 @@ class ErcotGridConditions(Base):
     pulled_at: Mapped[datetime] = _pulled_at()
 
 
+class ErcotSupplyOutlook(Base):
+    """ERCOT's hourly supply outlook for the next ~6 days, latest posting per hour.
+
+    available_capacity_mw and load_forecast_mw come from ERCOT's Available Seasonal
+    Capacity forecast; outage_mw (all resources) and outage_irr_mw (wind and solar)
+    from its Hourly Resource Outage Capacity report. Re-pulled hourly, so a row holds
+    the newest posting before that hour began.
+    """
+
+    __tablename__ = "ercot_supply_outlook"
+    interval_start: Mapped[datetime] = mapped_column(TZ, primary_key=True)
+    available_capacity_mw: Mapped[float | None] = mapped_column(Float)
+    load_forecast_mw: Mapped[float | None] = mapped_column(Float)
+    outage_mw: Mapped[float | None] = mapped_column(Float)
+    outage_irr_mw: Mapped[float | None] = mapped_column(Float)
+    published_at: Mapped[datetime | None] = mapped_column(TZ)
+    pulled_at: Mapped[datetime] = _pulled_at()
+
+
 class ErcotSpp(Base):
     """Settlement point prices at hubs and load zones only. market is 'RT' (15-min) or 'DA'."""
 

@@ -25,6 +25,7 @@ from db.models import (
     ErcotLoad,
     ErcotRenewables,
     ErcotSpp,
+    ErcotSupplyOutlook,
 )
 from db.session import get_engine
 from db.upsert import dedupe, upsert
@@ -148,6 +149,13 @@ def run_hourly(engine: Engine, now_utc: datetime | None = None) -> None:
                 problems,
                 _writer(engine, ErcotSpp, lambda d=day: ercot.fetch_spp(d, "RT")),
             )
+        run_step(
+            engine,
+            "ingest_hourly",
+            "supply_outlook",
+            problems,
+            _writer(engine, ErcotSupplyOutlook, ercot.fetch_supply_outlook),
+        )
         # Day-ahead prices for tomorrow appear early afternoon; today's are settled.
         for day in (today, today + timedelta(days=1)):
             run_step(

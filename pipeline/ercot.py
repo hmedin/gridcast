@@ -162,6 +162,51 @@ def grid_conditions_row(monitor: pd.DataFrame, conditions: pd.DataFrame) -> list
     ]
 
 
+def supply_outlook_rows(capacity: pd.DataFrame, outages: pd.DataFrame) -> list[Row]:
+    """Join ERCOT's hourly available-capacity forecast with its outage report, by hour.
+
+    Hours present in only one report keep the other's fields as None; only hours that
+    start at or after the capacity forecast's first hour are kept (the outage report
+    also repeats the past day)."""
+    cap = pd.DataFrame(
+        {
+            "interval_start": _utc(capacity["Interval Start"]),
+            "available_capacity_mw": capacity["Available Capacity"].astype(float),
+            "load_forecast_mw": capacity["Load Forecast"].astype(float),
+            "published_at": _utc(capacity["Publish Time"]),
+        }
+    )
+    out = pd.DataFrame(
+        {
+            "interval_start": _utc(outages["Interval Start"]),
+            "outage_mw": outages["Total Resource MW"].astype(float),
+            "outage_irr_mw": outages["Total IRR MW"].astype(float),
+        }
+    ).drop_duplicates("interval_start", keep="last")
+    df = cap.merge(out, on="interval_start", how="left")
+    rows = []
+    for r in df.itertuples(index=False):
+        rows.append(
+            {
+                "interval_start": _ts(r.interval_start),
+                "available_capacity_mw": _num(r.available_capacity_mw),
+                "load_forecast_mw": _num(r.load_forecast_mw),
+                "outage_mw": _num(r.outage_mw),
+                "outage_irr_mw": _num(r.outage_irr_mw),
+                "published_at": _ts(r.published_at),
+            }
+        )
+    return rows
+
+
+def fetch_supply_outlook() -> list[Row]:
+    e = _client()
+    return supply_outlook_rows(
+        e.get_available_seasonal_capacity_forecast("latest"),
+        e.get_hourly_resource_outage_capacity("latest"),
+    )
+
+
 def fetch_grid_conditions() -> list[Row]:
     e = _client()
     return grid_conditions_row(
