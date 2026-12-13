@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { qs, useApi, type Carbon } from '../api'
 import { fmtLongDay, fmtNum } from '../format'
-import { BarsChart } from './charts'
+import { BarsChart } from './BarsChart'
 import { Loadable, Panel } from './ui'
 
 export function EvHours() {

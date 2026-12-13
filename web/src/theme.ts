@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /** Chart colours from the validated palette. Light and dark are each chosen, not flipped. */
 export interface ChartTheme {
@@ -95,5 +95,43 @@ function useMedia(query: string): boolean {
   return match
 }
 
-export const useChartTheme = (): ChartTheme => (useMedia('(prefers-color-scheme: dark)') ? DARK : LIGHT)
+/* ---------- light / dark / auto ---------- */
+
+export type ThemeMode = 'auto' | 'light' | 'dark'
+const KEY = 'gridcast-theme'
+const readMode = (): ThemeMode => {
+  const v = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null
+  return v === 'light' || v === 'dark' ? v : 'auto'
+}
+let mode: ThemeMode = readMode()
+const modeListeners = new Set<() => void>()
+const apply = () => {
+  if (mode === 'auto') document.documentElement.removeAttribute('data-theme')
+  else document.documentElement.setAttribute('data-theme', mode)
+}
+apply() // before first paint, so there's no flash of the wrong theme
+
+export function setThemeMode(m: ThemeMode) {
+  mode = m
+  if (m === 'auto') localStorage.removeItem(KEY)
+  else localStorage.setItem(KEY, m)
+  apply()
+  modeListeners.forEach((l) => l())
+}
+
+export function useThemeMode(): ThemeMode {
+  return useSyncExternalStore(
+    (l) => {
+      modeListeners.add(l)
+      return () => modeListeners.delete(l)
+    },
+    () => mode,
+  )
+}
+
+export const useChartTheme = (): ChartTheme => {
+  const m = useThemeMode()
+  const systemDark = useMedia('(prefers-color-scheme: dark)')
+  return m === 'dark' || (m === 'auto' && systemDark) ? DARK : LIGHT
+}
 export const useIsMobile = (): boolean => useMedia('(max-width: 720px)')

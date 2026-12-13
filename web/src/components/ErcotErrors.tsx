@@ -2,7 +2,8 @@ import { useMemo } from 'react'
 import { useUrlState } from '../urlState'
 import { BASIS_LABEL, TARGETS, TARGET_LABEL, qs, useApi, type Basis, type ErcotErrors as EE, type Target } from '../api'
 import { axisMW, fmtLongDay, fmtNum } from '../format'
-import { BarsChart, Heatmap } from './charts'
+import { Heatmap } from './charts'
+import { BarsChart } from './BarsChart'
 import { Kpi, Loadable, Panel, Rich, ShowMore, Toggle } from './ui'
 
 const signed = (v: number) => `${v >= 0 ? '+' : '−'}${fmtNum(Math.abs(v))} MW`

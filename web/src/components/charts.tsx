@@ -1,23 +1,7 @@
 import { Fragment, useState } from 'react'
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts'
-import type { TooltipContentProps } from 'recharts'
 import { useChartTheme, useIsMobile } from '../theme'
 
-type Row = object
-const get = (r: Row, k: string) => (r as Record<string, unknown>)[k]
 
-const compact = (v: number) =>
-  Math.abs(v) >= 1000 ? `${(v / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })}k` : `${v}`
 
 /* ---------- legend ---------- */
 
@@ -60,87 +44,6 @@ export function Legend({ items, hidden, onToggle }: {
         )
       })}
     </div>
-  )
-}
-
-
-/* ---------- tooltip ---------- */
-
-interface TipProps extends TooltipContentProps {
-  title: (label: unknown) => string
-  format: (v: number, key: string) => string
-  kinds: Record<string, { color: string; kind: MarkKind; name: string }>
-}
-
-function Tip({ active, payload, label, title, format, kinds }: TipProps) {
-  if (!active || !payload?.length) return null
-  const rows = payload.filter((p) => p.value != null && kinds[String(p.dataKey)])
-  if (!rows.length) return null
-  return (
-    <div className="tt">
-      <div className="title">{title(label)}</div>
-      {[...rows].reverse().map((p) => {
-        const k = kinds[String(p.dataKey)]
-        return (
-          <div className="row" key={String(p.dataKey)}>
-            <span className="key"><Swatch color={k.color} kind={k.kind} />{k.name}</span>
-            <span className="val">{format(Number(p.value), String(p.dataKey))}</span>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-/* ---------- bars ---------- */
-
-export function BarsChart(props: {
-  data: Row[]
-  x: string
-  y: string
-  name: string
-  format: (v: number) => string
-  xFormat?: (v: string) => string
-  tipTitle?: (v: string) => string
-  highlight?: (row: Row) => boolean
-  height?: number
-  zeroLine?: boolean
-  color?: string
-  yFormat?: (v: number) => string
-}) {
-  const t = useChartTheme()
-  const mobile = useIsMobile()
-  const vals = props.data.map((r) => Number(get(r, props.y))).filter(Number.isFinite)
-  const lo = vals.length ? Math.min(...vals) : 0
-  const hi = vals.length ? Math.max(...vals) : 0
-  // Only make room below zero when the negative bars are a real part of the picture.
-  const realNeg = lo < 0 && -lo > 0.08 * Math.max(hi, 0)
-  const yMin = realNeg ? lo * 1.1 : 0
-  const base = props.color ?? (props.highlight ? t.barMuted : t.bar)
-  const kinds = { [props.y]: { color: t.bar, kind: 'bar' as MarkKind, name: props.name } }
-  return (
-    <ResponsiveContainer width="100%" height={props.height ?? (mobile ? 190 : 220)}>
-      <BarChart data={props.data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="18%">
-        <CartesianGrid vertical={false} stroke={t.grid} />
-        <XAxis dataKey={props.x} tickFormatter={props.xFormat} tick={{ fill: t.ink2, fontSize: 11 }}
-          stroke={t.axis} tickLine={false} minTickGap={mobile ? 24 : 16} />
-        <YAxis tickFormatter={props.yFormat ?? compact} tick={{ fill: t.ink2, fontSize: 11 }} width={mobile ? 50 : 62}
-          tickLine={false} axisLine={false} domain={[yMin, 'auto']} allowDataOverflow={!realNeg} />
-        <Tooltip
-          cursor={{ fill: t.grid, opacity: 0.6 }}
-          content={(p) => (
-            <Tip {...p} kinds={kinds} format={props.format}
-              title={(l) => (props.tipTitle ?? props.xFormat ?? String)(String(l))} />
-          )}
-        />
-        {props.zeroLine && <ReferenceLine y={0} stroke={t.ink2} />}
-        <Bar dataKey={props.y} name={props.name} radius={[4, 4, 0, 0]} isAnimationActive={false}>
-          {props.data.map((r, i) => (
-            <Cell key={i} fill={props.highlight?.(r) ? t.barStrong : base} />
-          ))}
-        </Bar>
-      </BarChart>
-    </ResponsiveContainer>
   )
 }
 
@@ -208,11 +111,25 @@ export function Heatmap(props: {
         <span>{props.negLabel}</span>
         <span className="heat-ramp" style={{ background: `linear-gradient(90deg, ${t.divNeg}, ${t.divMid}, ${t.divPos})` }} />
         <span>{props.posLabel}</span>
-        <span className="heat-readout">
+        <span className="heat-readout" aria-live="polite">
           {h && hover ? `${h.label}, ${hourLabel(hover.c)}: ${hv == null ? 'no data' : props.format(hv)}` : (mobile ? 'Tap a cell for the value' : 'Hover a cell for the value')}
         </span>
       </div>
-      <div className="heat-grid" role="grid" aria-label="Forecast error by day and hour" onMouseLeave={() => setHover(null)}>
+      <div className="heat-grid" role="grid" tabIndex={0}
+        aria-label="Forecast error by day and hour. Use the arrow keys to move between cells."
+        onMouseLeave={() => setHover(null)}
+        onFocus={() => { if (!hover) setHover({ r: 0, c: 0 }) }}
+        onKeyDown={(e) => {
+          const step: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
+          const d = step[e.key]
+          if (!d) return
+          e.preventDefault()
+          const cur = hover ?? { r: 0, c: 0 }
+          setHover({
+            r: Math.min(props.rows.length - 1, Math.max(0, cur.r + d[0])),
+            c: Math.min(23, Math.max(0, cur.c + d[1])),
+          })
+        }}>
         <div className="heat-corner" />
         {hours.map((hh) => (
           <div key={hh} className="heat-col" aria-hidden>{hh % tick === 0 ? hourLabel(hh) : ''}</div>

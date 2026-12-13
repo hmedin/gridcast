@@ -1,6 +1,6 @@
 import { useApi, type Curtailment as C } from '../api'
 import { fmtNum, fmtShortDay } from '../format'
-import { BarsChart } from './charts'
+import { BarsChart } from './BarsChart'
 import { Kpi, Loadable, Panel } from './ui'
 
 export function Curtailment() {
