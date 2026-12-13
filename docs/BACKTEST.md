@@ -233,3 +233,49 @@ have produced, so ERCOT still leads on the fair score.
 Live: the server fetches the D-1 12Z NBM grid run at 8:40 and 9:28 CT (posted ~7:10
 CST). Server practice forecast: 4 min 55 s, peak 579 MB. Issue tries that start
 while an earlier one is still running now skip, so two never train at once.
+
+## Load round 2 (2026-12-13): diagnosis and lgbm-v7
+
+Diagnosis of v5 (full year): overnight error matches ERCOT; from 14-22 CT we were
+470-860 MW too low every month (ERCOT slightly high). The plain LightGBM half caused it:
+-860 to -1,427 MW in the evening (trees stop rising at peak heat); the ridge hybrid was
+almost unbiased. Daily-mean errors carry over (lag-1 autocorrelation 0.51).
+
+Full year 2026, each vs v5 (1.99% MAPE) unless noted; 7-day-block bootstrap:
+
+| Experiment | MAPE | vs base (MW) | Verdict |
+|---|---|---|---|
+| Held-out bias correction (one line) | 2.14% | +78 (+11 to +151) | worse |
+| Bias correction per 4-hour block | 2.04% | +24 (-26 to +76) | no |
+| Growth trend by time of day | 1.97% | -14 (-25 to -4) | small, superseded |
+| Hybrid weight 0.75 | 1.97% | -15 (-51 to +26) | no |
+| Sun elevation | 1.99% | +2 | no |
+| Squared error (L2) objective | 2.03% | +24 (+7 to +45) | worse |
+| L2 + monotone degree-hours | 2.04% | +6 vs L2 | no |
+| Per-hour curves replace plain half | 1.95% | -39 (-104 to +22) | better Jun-Nov, worse Jan-Feb |
+| **Plain + curves + hybrid, equal thirds (v7)** | **1.90%** | **-58 (-82 to -36)** | **adopted** |
+| Curves + trend by hour | 1.95% | -41 (-110 to +21) | no |
+| 270 training days | 2.13% | +72 (-7 to +165) | no |
+| 540 vs 365 training days (Jun-Dec only) | 1.87 vs 1.83% | +32 (-1 to +67) | no: older data doesn't help |
+| Drop single-city temperatures/dewpoints | 2.03% | +26 (+3 to +50) | worse |
+| Drop load lags | 2.10% | +65 (+26 to +113) | worse |
+| Drop day of year (on v7) | 1.91% | -1 vs v7 (-24 to +19) | no |
+
+Notes: Huber with a 1 MW threshold underfit (7.8%, gradients capped), so the monotone
+test used L2. An earlier "drop day of year -59 MW" read was contaminated (the run
+started after v7 became the default); the clean v7 comparison is in the table. Since
+then each run's JSON record is checked for its switches.
+
+v7 holdout (Nov-Dec 2025): 2.22% vs v5 2.29% (-44 MW, -110 to +34) and ERCOT 2.36%;
+42/42 windows. Same pass rule as v6 (full year clearly better, holdout same
+direction). 80% range coverage 82.4%. Server practice forecast: 4 min 54 s, 589 MB.
+
+The frozen holdout has now been used for several go/no-go decisions (v4-v7 and the
+wind rejections), so it is no longer an independent check; from here the live record
+is the real test.
+
+Offline (not yet a model switch): correcting each day with our last 14 days' errors by
+4-hour block plus D-1 00-08 CT's error (real-time load proxy), walk-forward with
+coefficients fitted on past days only: Mar-Dec MAPE 1.88% -> 1.79% (-65 MW, -120 to
+-17). Live it needs 14 days of locked forecasts and the 5-minute load the worker
+already stores.
