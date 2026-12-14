@@ -403,3 +403,26 @@ Full-year 2026 load backtests vs v9 (mos50dbv8, MAE 1073.0, MAPE 1.829%); optimi
 
 Current solar and wind (2026, `--tag v9`): solar output 830 vs ERCOT 1,032, potential 1,206 vs 761;
 wind output 1,739 vs 1,776, potential 2,256 vs 1,540.
+
+## lgbm-v10: the tree model's growth bias (2026-12-14)
+
+`model.backtest` now applies the live post-model steps itself (`backtest.live_steps`:
+re-weighting, optional `--feedback`, Kalman shadow as its own row); a plain run
+reproduces v9 exactly (1,072.95 MW). All numbers: full-year 2026, optimistic.
+
+Where v9's -175 MW bias came from (member bias / MAE): plain LightGBM -689 / 1,391,
+per-hour curves -17 / 1,166, ridge hybrid +52 / 1,215. The trees can't forecast above
+their training year while load grows, so the plain member ran 700-1,100 MW low most
+months and -1,276 MW in the highest fifth of loads; the blend gave it ~31% weight.
+
+| Run | MAE | MAPE | vs v9 (7-day blocks) | Notes |
+|---|---|---|---|---|
+| v9 | 1,073.0 | 1.83% | | bias -175; 3-9 PM bias -389 |
+| **v10: plain member debiased** (mean error per Central hour, 28 days through D-2) | **1,052.2** | **1.80%** | **-20.7 (-39.4 to -3.1), better** | bias -10; 3-9 PM 1,266 (-115); top-fifth loads 1,262 (-238); H1 -20, H2 -22 |
+| Kalman shadow (v10 run) | 1,054.1 | 1.80% | | now no better than v10 |
+| HRRR/MOS/NBM thirds in linear models | 1,100.3 | 1.86% | +27.4 (-7.4 to +77.7) | dropped |
+| v10 + plain member on load / trailing-365-day level | 1,068.3 | 1.83% | +16.1 vs v10 (-8.9 to +45.1) | plain flips to +687 bias; dropped |
+| ERCOT | 1,041.9 | 1.78% | | bias +128 |
+
+NAM MOS is no longer served (IEM), and LAMP reaches only ~25 h, so no second
+MOS-style source is available for a 10:00 D-1 forecast.
