@@ -582,6 +582,25 @@ def load_lag(y: pd.Series, frame: pd.DataFrame, lag: int) -> np.ndarray:
     return vals
 
 
+# Load experiment: a lag that lands on a holiday reads the same hour one week earlier
+# instead (holiday-low load would otherwise look like a normal day). Set by the backtest.
+CLEAN_HOLIDAY_LAGS = False
+
+
+def holiday_safe_lag(y: pd.Series, frame: pd.DataFrame, lag: int) -> np.ndarray:
+    """load_lag, but where the lagged hour's Central day is a holiday, the value from
+    one more week back (NaN if that is a holiday too). Never reaches past D-2."""
+    vals = load_lag(y, frame, lag)
+    src = (frame.index - pd.Timedelta(hours=lag)).tz_convert(CT).date
+    hol = np.array([d in _TX_HOLIDAYS for d in src])
+    if hol.any():
+        back = load_lag(y, frame, lag + 168)
+        src2 = (frame.index - pd.Timedelta(hours=lag + 168)).tz_convert(CT).date
+        hol2 = np.array([d in _TX_HOLIDAYS for d in src2])
+        vals = np.where(hol, np.where(hol2, np.nan, back), vals)
+    return vals
+
+
 def add_lags(frame: pd.DataFrame, h: History, target: str, drivers: list[str]) -> pd.DataFrame:
     """Same-hour values 2 and 7 days earlier, all known before issue time.
 
@@ -595,7 +614,8 @@ def add_lags(frame: pd.DataFrame, h: History, target: str, drivers: list[str]) -
     scale = frame["cap"].fillna(1.0)
     for lag in (48, 168):
         if target == "load":
-            frame[f"y_lag{lag}"] = load_lag(y, frame, lag) / scale
+            lagged = holiday_safe_lag if CLEAN_HOLIDAY_LAGS else load_lag
+            frame[f"y_lag{lag}"] = lagged(y, frame, lag) / scale
         else:  # solar/wind hourly actuals post within the hour, long before issue
             frame[f"y_lag{lag}"] = y.reindex(idx - pd.Timedelta(hours=lag)).to_numpy() / scale
     for d in drivers:

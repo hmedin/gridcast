@@ -62,3 +62,15 @@ def test_live_forecast_matches_the_backtest_filter_and_needs_every_hour():
     broken = today.copy()
     broken.iloc[3, broken.columns.get_loc("m_plain")] = np.nan
     assert kalman.live_forecast(hist, broken) is None  # never a partial shadow day
+
+
+def test_kalman_learns_from_days_next_to_a_gap():
+    res = _frame(30, level=0.0)
+    days = sorted(res["day"].unique())
+    gap = days[20]
+    holed = res[res["day"] != gap]  # no rows for one day (a missed issue)
+    bumped = holed.assign(actual=holed["actual"].where(holed["day"] != days[18], 60_000.0))
+    a = kalman.apply_backtest(holed, q=1e-3)
+    b = kalman.apply_backtest(bumped, q=1e-3)
+    after = holed["day"] >= days[21]
+    assert not np.allclose(a[after], b[after])  # day 18 (= gap - 2) was still learned from

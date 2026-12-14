@@ -345,12 +345,15 @@ def pick_raw(f: pd.DataFrame) -> pd.DataFrame:
     row (never a corrected '+fb' one, never an older model version)."""
     if f.empty:
         return f
-    ok = f["model_version"].str.match(r"lgbm-v([89]|\d\d)") & ~f["model_version"].str.endswith(
-        "+fb"
-    )
+    # plain v8+ versions only: any suffix (+fb, +kal, ...) marks an adjusted forecast
+    v = f["model_version"]
+    ok = v.str.match(r"lgbm-v([89]|\d\d)$")
     f = f[ok | (f["model"] == "gridcast_raw")]
     f = f.assign(_r=(f["model"] == "gridcast_raw").astype(int)).sort_values("_r")
     return f.drop_duplicates(["operating_day", "interval_start"], keep="last").drop(columns="_r")
+
+
+RT_MIN_SAMPLES = 10  # of 12 five-minute values, for an hour of real-time load to count
 
 
 def rt_morning(engine: Engine, day: date) -> pd.Series:
@@ -372,7 +375,8 @@ def rt_morning(engine: Engine, day: date) -> pd.Series:
     if d.empty:
         return pd.Series(dtype=float)
     s = d.set_index(pd.to_datetime(d["interval_start"], utc=True))["load_mw"]
-    return s.resample("h").mean().dropna()
+    hourly = s.resample("h").agg(["mean", "count"])
+    return hourly.loc[hourly["count"] >= RT_MIN_SAMPLES, "mean"]  # skip gappy hours
 
 
 def issue(
@@ -381,21 +385,22 @@ def issue(
     now = now or datetime.now(UTC)
     day = day or tomorrow(now)
     with engine.connect() as conn:
-        already = (
-            conn.execute(
-                select(Forecast.operating_day)
+        done = {
+            t
+            for (t,) in conn.execute(
+                select(Forecast.target)
                 .where(Forecast.operating_day == day, Forecast.model == "gridcast")
-                .limit(1)
-            ).first()
-            is not None
-        )
+                .distinct()
+            )
+        }
+    todo = [t for t in TARGETS if t not in done]  # a later try fills only missing targets
     if not dry_run:
-        check_can_issue(day, now, already)
+        check_can_issue(day, now, not todo)
     h = load_history(engine, day - train.TRAIN_WINDOW - timedelta(days=8), day + timedelta(days=1))
     rows, missing, notes = [], [], []
     past = past_members(engine, day, days=kalman.SHADOW_DAYS)
     raw, rt = past_raw(engine, day), rt_morning(engine, day)
-    for target in TARGETS:
+    for target in todo if not dry_run else TARGETS:
         load = target == "load"
         r = forecast_rows(
             h,

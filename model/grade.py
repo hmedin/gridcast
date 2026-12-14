@@ -37,22 +37,28 @@ def score(
     cap: float | None,
     ranges: tuple[pd.Series, pd.Series] | None = None,
 ) -> dict[str, dict]:
-    """Metrics per forecaster on the hours where the actual and every forecaster exist."""
-    frame = pd.DataFrame({"actual": actual, **forecasts}).dropna()
+    """Metrics per forecaster on the hours where the actual, gridcast and ERCOT all exist
+    (CLAUDE.md fair scoring). Side models (baseline, members, shadows) are scored on
+    those hours too, minus any they lack, so a gap in one never shrinks the main score."""
+    main = [k for k in ("gridcast", "ercot_da") if k in forecasts] or list(forecasts)
+    frame = pd.DataFrame({"actual": actual, **forecasts}).dropna(subset=["actual", *main])
     out = {}
     if frame.empty:
         return out
     for who in forecasts:
+        f = frame.dropna(subset=[who])
+        if f.empty:
+            continue
         r = {
-            "mae_mw": mae(frame["actual"], frame[who]),
-            "n_hours": len(frame),
+            "mae_mw": mae(f["actual"], f[who]),
+            "n_hours": len(f),
             "coverage": None,
-            "mape": mape(frame["actual"], frame[who]) if target == "load" else None,
-            "nmae": None if target == "load" else nmae(frame["actual"], frame[who], cap),
+            "mape": mape(f["actual"], f[who]) if target == "load" else None,
+            "nmae": None if target == "load" else nmae(f["actual"], f[who], cap),
         }
         if who == "gridcast" and ranges is not None:
-            lo, hi = ranges[0].reindex(frame.index), ranges[1].reindex(frame.index)
-            r["coverage"] = float(((frame["actual"] >= lo) & (frame["actual"] <= hi)).mean())
+            lo, hi = ranges[0].reindex(f.index), ranges[1].reindex(f.index)
+            r["coverage"] = float(((f["actual"] >= lo) & (f["actual"] <= hi)).mean())
         out[who] = r
     return out
 

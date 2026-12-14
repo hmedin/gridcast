@@ -59,6 +59,7 @@ def mos_frame(table: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.Dat
             )
             cols[(var, pt)] = v.reindex(hours)
     wx = pd.DataFrame(cols)
+    out["run_gfsmos"] = pd.Timestamp(mos.run_for(day))  # recorded in the forecast's weather_run
     out["lin_alt_t_w"] = weighted_load_temp(wx, "temp_c")
     out["lin_alt_td_w"] = weighted_load_temp(wx, "dewpoint_c")
     return out

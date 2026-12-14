@@ -16,10 +16,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-import holidays
 import numpy as np
 import pandas as pd
 
+from model.features import _TX_HOLIDAYS
 from pipeline.config import CT
 
 MEMBERS = ("m_plain", "m_curves", "m_hybrid")
@@ -28,7 +28,7 @@ Q = 1e-4  # drift per update, chosen on the 2026 backtest (flat from 1e-5 to 1e-
 SHADOW_DAYS = 365  # member history fed to the live filter
 SCALE = 50_000.0  # MW; keeps the state near 1
 MORNING_END = 9  # CT hour: D-1 hours before this are known at issue
-TX_HOLIDAYS = holidays.US(years=range(2018, 2035))
+TX_HOLIDAYS = _TX_HOLIDAYS  # the same Texas calendar as the features
 
 
 @dataclass
@@ -103,10 +103,13 @@ def apply_backtest(
             used.add(i)
             f.update(x_all[i], y_all[i], hours[i])
 
-    for d in pos:
-        prev2, prev1 = d - timedelta(days=2), d - timedelta(days=1)
-        if prev2 in pos and prev2 not in TX_HOLIDAYS:
-            feed(pos[prev2])
+    ordered, k = list(pos), 0
+    for d in ordered:
+        prev1 = d - timedelta(days=1)
+        while k < len(ordered) and ordered[k] <= d - timedelta(days=2):  # every day up to D-2,
+            if ordered[k] not in TX_HOLIDAYS:  # including ones next to a gap in the days
+                feed(pos[ordered[k]])
+            k += 1
         if morning and prev1 in pos and prev1 not in TX_HOLIDAYS:
             feed([i for i in pos[prev1] if hours[i] < MORNING_END])
         for i in pos[d]:

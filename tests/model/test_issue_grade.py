@@ -321,3 +321,44 @@ def test_live_errors_and_the_correction_waits_for_14_days():
     assert inp is not None
     adj = feedback.adjustment(np.array([0, 17]), inp, feedback.COEF)
     assert np.allclose(adj, feedback.COEF[0] * 1_000.0)  # raises a forecast that ran low
+
+
+def test_a_side_model_gap_never_shrinks_the_main_score():
+    from model.grade import score
+
+    idx = pd.date_range("2026-07-01T05:00Z", periods=4, freq="h")
+    actual = pd.Series([100.0, 100.0, 100.0, 100.0], index=idx)
+    fc = {
+        "gridcast": pd.Series([110.0, 110.0, 110.0, 130.0], index=idx),
+        "ercot_da": pd.Series([90.0, 90.0, 90.0, 90.0], index=idx),
+        "baseline": pd.Series([100.0, 100.0, 100.0, float("nan")], index=idx),  # one gap
+    }
+    out = score(actual, fc, "load", None)
+    assert out["gridcast"]["n_hours"] == 4 and out["ercot_da"]["n_hours"] == 4
+    assert out["gridcast"]["mae_mw"] == 15.0  # the 4th hour still counts against us
+    assert out["baseline"]["n_hours"] == 3
+
+
+def test_pick_raw_rejects_any_adjusted_version():
+    from model.issue import pick_raw
+
+    t = pd.Timestamp("2026-12-20T06:00Z")
+    f = pd.DataFrame(
+        [
+            {
+                "operating_day": date(2026, 12, 20),
+                "interval_start": t,
+                "model": "gridcast",
+                "forecast_mw": 1.0,
+                "model_version": "lgbm-v9+kal",
+            },
+            {
+                "operating_day": date(2026, 12, 21),
+                "interval_start": t + pd.Timedelta(days=1),
+                "model": "gridcast",
+                "forecast_mw": 2.0,
+                "model_version": "lgbm-v9",
+            },
+        ]
+    )
+    assert list(pick_raw(f)["forecast_mw"]) == [2.0]

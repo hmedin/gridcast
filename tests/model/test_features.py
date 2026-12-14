@@ -579,3 +579,27 @@ def test_4cp_inputs_use_only_settled_load_and_earlier_forecasts():
     assert last["cp_tmax_gap"] == 35.0 - 33.0  # vs the hottest earlier forecast this month
     assert np.isnan(out[out["day"] == days[0]].iloc[0]["cp_tmax_gap"])
     assert (out["cp_season"] == 1.0).all()
+
+
+def test_holiday_safe_lag_reads_a_week_earlier_on_holidays():
+    from datetime import date, timedelta
+
+    import numpy as np
+    import pandas as pd
+
+    from model import features
+    from pipeline.config import operating_day_hours
+
+    days = [date(2026, 11, 12) + timedelta(days=k) for k in range(23)]  # Thanksgiving Nov 26
+    hours = operating_day_hours(days[0]).append([operating_day_hours(d) for d in days[1:]])
+    y = pd.Series(50_000.0, index=hours)
+    y[operating_day_hours(date(2026, 11, 26))] = 35_000.0  # holiday-low
+    y[operating_day_hours(date(2026, 11, 19))] = 51_000.0  # the week before
+    d = date(2026, 12, 3)  # its 7-day lag is Thanksgiving
+    frame = pd.DataFrame({"day": d}, index=operating_day_hours(d))
+    plain = features.load_lag(y, frame, 168)
+    safe = features.holiday_safe_lag(y, frame, 168)
+    assert np.allclose(plain, 35_000.0) and np.allclose(safe, 51_000.0)
+    d2 = date(2026, 12, 2)  # not a holiday lag: unchanged
+    f2 = pd.DataFrame({"day": d2}, index=operating_day_hours(d2))
+    assert np.allclose(features.holiday_safe_lag(y, f2, 168), features.load_lag(y, f2, 168))

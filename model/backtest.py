@@ -165,6 +165,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "RIDGE_CLOUD": __import__("model.load_hybrid").load_hybrid.CLOUD,
             "FOURCP_DROP": train.FOURCP_DROP,
             "ALT_LINEAR": features.ALT_LINEAR,
+            "CLEAN_HOLIDAY_LAGS": features.CLEAN_HOLIDAY_LAGS,
             "NBM_SOURCE": __import__("model.load_hybrid").load_hybrid.NBM_SOURCE,
             "NBM_WEIGHT": __import__("model.load_hybrid").load_hybrid.NBM_WEIGHT,
             "RIDGE_RECENCY": __import__("model.load_hybrid").load_hybrid.RECENCY,
@@ -235,6 +236,7 @@ def main() -> None:
     p.add_argument("--ridge-enthalpy", action="store_true", help="load: enthalpy in ridge/curves")
     p.add_argument("--ridge-feels", action="store_true", help="load: heat-index curves (+feels)")
     p.add_argument("--ridge-cloud", action="store_true", help="load: sun x heat in ridge/curves")
+    p.add_argument("--clean-holiday-lags", action="store_true", help="load: skip holiday lags")
     p.add_argument(
         "--alt-linear", choices=["mos", "ercot", "multi"], help="load: other temps (cache)"
     )
@@ -342,6 +344,8 @@ def main() -> None:
         model_data.EXTRA_SOURCES.add(model_data.ECMWF_SOURCE)
     if a.ridge_enthalpy:
         load_hybrid.ENTHALPY = True
+    if a.clean_holiday_lags:
+        features.CLEAN_HOLIDAY_LAGS = True
     if a.alt_linear:
         from model import load_hybrid as _lh
 
