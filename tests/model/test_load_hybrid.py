@@ -171,7 +171,7 @@ def test_per_hour_curves_replace_the_plain_half_and_extrapolate():
 def test_v9_load_is_a_reweighted_three_way_blend():
     from model import load_hybrid
 
-    assert train.VERSION == "lgbm-v11" and train.AGGREGATE
+    assert int(train.VERSION.removeprefix("lgbm-v")) >= 11 and train.AGGREGATE
     assert load_hybrid.CURVES and load_hybrid.CURVES_THIRD
 
 
@@ -330,6 +330,7 @@ def test_robust_ridge_resists_a_block_of_outliers(monkeypatch):
     y_bad = y.copy()
     y_bad[cold & (rng.uniform(size=2000) < 0.5)] -= 8_000  # demand far below what cold implies
     x = np.column_stack([np.ones(2000), t])
+    monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 0)
     plain = load_hybrid.fit_ridge(x, y_bad).predict(np.array([[1.0, -3.0]]))[0]
     monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 3)
     robust = load_hybrid.fit_ridge(x, y_bad).predict(np.array([[1.0, -3.0]]))[0]
@@ -339,3 +340,10 @@ def test_robust_ridge_resists_a_block_of_outliers(monkeypatch):
     clean = load_hybrid.fit_ridge(x, y).coef  # off: same as before
     monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 3)
     assert np.allclose(load_hybrid.fit_ridge(x, y).coef, clean, rtol=0.02)
+
+
+def test_v12_linear_members_fit_robustly():
+    from model import load_hybrid, train
+
+    assert train.VERSION == "lgbm-v12"
+    assert load_hybrid.ROBUST_ITERS == 3 and load_hybrid.HUBER_K == 1.0

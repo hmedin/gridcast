@@ -58,7 +58,9 @@ BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 # hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v11"
+# v12: Huber-robust ridge fits for the two linear load members (2026-12-14);
+# v11: graded holidays (2026-12-14)
+VERSION = "lgbm-v12"
 # v11 (2026-12-14): graded holidays (features.HOLIDAY_SET): the holiday flag only for
 # days most businesses close (New Year's, Memorial, July 4, Labor, Thanksgiving + Friday,
 # Christmas Eve/Day/26th), a holiday_minor flag for federal/bank and observed days, and

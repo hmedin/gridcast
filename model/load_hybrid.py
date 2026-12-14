@@ -254,8 +254,8 @@ class Ridge:
 # hours whose residual exceeds HUBER_K robust standard deviations get weight k*s/|r|.
 # Days the weather can't explain (e.g. 2026-01-25..28, demand far below what the
 # cold implied) otherwise drag least squares' cold response down for weeks. 0 = off.
-ROBUST_ITERS = 0
-HUBER_K = 1.5
+ROBUST_ITERS = 3  # lgbm-v12 (2026-12-14): K=1.0, -16.8 MW vs v11 (docs/BACKTEST.md)
+HUBER_K = 1.0
 
 
 def fit_ridge(x: np.ndarray, y: np.ndarray, lam: float = RIDGE_LAMBDA) -> Ridge:

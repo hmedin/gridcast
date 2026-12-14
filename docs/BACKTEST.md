@@ -426,3 +426,68 @@ months and -1,276 MW in the highest fifth of loads; the blend gave it ~31% weigh
 
 NAM MOS is no longer served (IEM), and LAMP reaches only ~25 h, so no second
 MOS-style source is available for a 10:00 D-1 forecast.
+
+## lgbm-v11: graded holidays (2026-12-14)
+
+The `holidays` library's Texas calendar flags state days most of Texas works through
+(Confederate Heroes, Texas Independence, San Jacinto, LBJ, Emancipation, Cesar Chavez)
+and treats MLK, Presidents' Day, Good Friday, Juneteenth and Veterans Day like
+Christmas. v11 (`features.HOLIDAY_SET = "graded"`): `holiday` = the major days
+(New Year's, Memorial, Independence, Labor, Thanksgiving and the Friday after,
+Christmas Eve, Christmas, Dec 26), `holiday_minor` = the partial days above plus any
+"(observed)" day; state-only days are ordinary days.
+
+| Run | MAE | vs v10 | Holiday days | Other days |
+|---|---|---|---|---|
+| v10 | 1,052.2 | | 1,355 | 1,034 |
+| **v11: graded** | **1,042.6** | -9.6 (-24.4 to +4.4) | **1,089** | 1,038 |
+| graded + holiday-period flags | 1,044.9 | | | |
+| major days only | 1,046.7 | | | |
+
+Below the switch bar over the year (holidays are few), switched on by the owner's OK
+for the holiday season since it fixes a calendar error and doesn't hurt other days.
+
+## Robust linear fits (2026-12-14)
+
+Late January 2026: after the Jan 24-28 cold snap demand ran far below what the cold
+implied (everyone over-forecast by 3-8 GW, ERCOT too). Refitting on those days pulled
+the two linear members' cold response down, and they then ran 1.1-1.6 GW low on the
+next 9 cool days while the tree member was about right. Cool days (daily mean 5-15 C)
+were the band where we trailed ERCOT most, almost all of it in January-February.
+
+`load_hybrid.ROBUST_ITERS` / `HUBER_K` (backtest `--robust-linear K`): 3 rounds of
+Huber reweighting in the ridge fits; hours whose residual exceeds K robust standard
+deviations get weight K*s/|r|. Full-year 2026 vs v11 (v10hol, 1,042.6), optimistic:
+
+| K | MAE | MAPE | vs v11 | <5 C days | 5-15 C days | Jan 29-Feb 8 | winter 5-8 CT | >25 C days |
+|---|---|---|---|---|---|---|---|---|
+| v11 | 1,042.6 | 1.78% | | 3,122 | 1,060 | 1,369 | 1,338 | 1,063 |
+| 3.0 | 1,038.9 | 1.78% | -3.8 (-10.5 to +1.0) | 2,979 | 1,055 | 1,370 | 1,320 | 1,061 |
+| 1.5 | 1,031.0 | 1.76% | -11.6 (-26.4 to -1.3) | 2,814 | 1,041 | 1,362 | 1,274 | 1,058 |
+| **1.0** | **1,025.8** | **1.76%** | **-16.8 (-35.0 to -3.8), better** | 2,746 | 1,029 | 1,344 | 1,244 | 1,053 |
+| 0.7 | 1,027.3 | 1.76% | +1.4 vs K=1.0 (-2.2 to +5.0) | 2,718 | 1,031 | 1,348 | 1,242 | 1,053 |
+| ERCOT | 1,041.9 | 1.78% | | | | | | |
+
+K=1.0 is the setting: better than 1.5 (-5.2, -10.1 to -0.6), no worse than 0.7, and
+it helps on hot days as well as cold.
+
+**lgbm-v12 (2026-12-14):** v11 + robust (Huber, K=1.0) ridge fits for the two linear load
+members.
+
+## Airport-observed temperature bias correction (2026-12-14)
+
+`features.OBS_CORRECT` (backtest `--obs-correct`): subtract each load city's mean HRRR
+error per Central hour over days D-29..D-2, measured against its airport (pipeline.asos),
+from training and live inputs alike; "both" also corrects the MOS half of the linear
+models. It does fix the temperatures: 2026 load-weighted HRRR error vs the airports
+0.84 -> 0.66 C, bias -0.53 -> +0.02 C (per city 1.51 -> 1.28 C). But the load forecast
+got worse, in every temperature band:
+
+| Run (with robust K=1.0) | MAE | vs v12 |
+|---|---|---|
+| v12 | 1,025.8 | |
+| + obs correction (HRRR and MOS, temperature) | 1,067.2 | +41.4 (+13.4 to +67.3), worse |
+
+The models already learn HRRR's steady bias from training on HRRR; a 28-day lagging
+estimate of it moves the inputs around without adding information about the next day.
+Dropped. The observations stay stored (labels, diagnostics).

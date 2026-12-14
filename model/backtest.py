@@ -412,8 +412,9 @@ def main() -> None:
         features.OBS_CORRECT = a.obs_correct
     if a.obs_dew:
         features.OBS_VARS = ("temp_c", "dewpoint_c")
-    if a.robust_linear:
-        load_hybrid.ROBUST_ITERS, load_hybrid.HUBER_K = 3, a.robust_linear
+    if a.robust_linear is not None:  # 0 = plain least squares (as v11)
+        load_hybrid.ROBUST_ITERS = 3 if a.robust_linear > 0 else 0
+        load_hybrid.HUBER_K = a.robust_linear or load_hybrid.HUBER_K
     if a.holiday_set:
         features.HOLIDAY_SET = a.holiday_set
     if a.growth_level:
