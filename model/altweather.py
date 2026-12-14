@@ -98,3 +98,37 @@ def ercot_frame(table: pd.DataFrame, day: date, hours: pd.DatetimeIndex) -> pd.D
         out["ercot_cdh"] = np.maximum(tw - 18.3, 0.0)
         out["ercot_hdh"] = np.maximum(18.3 - tw, 0.0)
     return out
+
+
+OM_FILE = "data/cache/om_prev2.parquet"
+
+
+@lru_cache(maxsize=1)
+def om_table() -> pd.DataFrame:
+    """Open-Meteo previous-runs forecasts, 2 days old (always issued before our issue
+    time), at the load points; one row per model, point and valid hour. Backtest only."""
+    if not os.path.exists(OM_FILE):
+        return pd.DataFrame()
+    return pd.read_parquet(OM_FILE)
+
+
+def om_weighted(table: pd.DataFrame, hours: pd.DatetimeIndex) -> pd.DataFrame:
+    """Load-weighted temperature and dewpoint per Open-Meteo model for ``hours``."""
+    r = table[table["valid_time"].isin(hours)]
+    out = {}
+    for model, g in r.groupby("model"):
+        wx = g.pivot_table(index="valid_time", columns="point", values=["temp_c", "dewpoint_c"])
+        out[(model, "t")] = weighted_load_temp(wx, "temp_c").reindex(hours)
+        out[(model, "td")] = weighted_load_temp(wx, "dewpoint_c").reindex(hours)
+    return pd.DataFrame(out, index=hours)
+
+
+def multi_frame(mos_rows: pd.DataFrame, om: pd.DataFrame, day: date, hours) -> pd.DataFrame:
+    """lin_alt_t_w / lin_alt_td_w = mean of MOS and every Open-Meteo model available."""
+    m = mos_frame(mos_rows, day, hours)
+    o = om_weighted(om, hours) if not om.empty else pd.DataFrame(index=hours)
+    t = pd.concat([m["lin_alt_t_w"]] + [o[c] for c in o.columns if c[1] == "t"], axis=1)
+    td = pd.concat([m["lin_alt_td_w"]] + [o[c] for c in o.columns if c[1] == "td"], axis=1)
+    return pd.DataFrame(
+        {"lin_alt_t_w": t.mean(axis=1), "lin_alt_td_w": td.mean(axis=1)}, index=hours
+    )

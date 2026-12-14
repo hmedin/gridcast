@@ -537,6 +537,9 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
 
         if ALT_LINEAR == "mos":
             f = pd.concat([f, altweather.mos_frame(h.mos, day, hours)], axis=1)
+        elif ALT_LINEAR == "multi":  # backtest only: MOS + Open-Meteo models (cache)
+            alt = altweather.multi_frame(h.mos, altweather.om_table(), day, hours)
+            f = pd.concat([f, alt], axis=1)
         else:
             f = pd.concat([f, altweather.ercot_frame(altweather.ercot_table(), day, hours)], axis=1)
     if LINEAR_NBM_GRID and target == "load":  # hourly NBM grid for the linear models only
@@ -633,6 +636,35 @@ def add_morning(frame: pd.DataFrame, h: History, target: str) -> pd.DataFrame:
     return frame
 
 
+def add_4cp(frame: pd.DataFrame, h: History) -> pd.DataFrame:
+    """4CP-expectation inputs for load (used with train.LOAD_FEATS "4cp").
+
+    In June-September large users cut load at the expected monthly peak (4CP). Known at
+    issue: D's forecast daily max temperature, how it compares with the hottest
+    forecast earlier in the month (forecasts issued before, never observations), and
+    the month's highest settled load through D-2 relative to the load level."""
+    if "t_w" not in frame or "day" not in frame:
+        return frame
+    tmax = frame.groupby("day")["t_w"].max()
+    days = sorted(tmax.index)
+    y = h.load
+    gap, peak = {}, {}
+    for d in days:
+        earlier = [tmax[x] for x in days if x.month == d.month and x.year == d.year and x < d]
+        gap[d] = tmax[d] - max(earlier) if earlier else np.nan
+        a = operating_day_hours(date(d.year, d.month, 1))[0]
+        b = operating_day_hours(d - timedelta(days=1))[0]  # D-1 settles after issue
+        v = y[(y.index >= a) & (y.index < b)] if len(y) else y
+        peak[d] = float(v.max()) if len(v) else np.nan
+    frame["cp_tmax"] = frame["day"].map(tmax)
+    frame["cp_tmax_gap"] = frame["day"].map(gap)
+    level = frame["cap"].fillna(1.0) if "cap" in frame else 1.0
+    frame["cp_mtd_peak"] = frame["day"].map(peak) / level
+    summer = frame["day"].map(lambda d: 6 <= d.month <= 9)
+    frame["cp_season"] = (summer & (frame["dow"] < 5) & (frame["holiday"] == 0)).astype(float)
+    return frame
+
+
 def build(h: History, target: str, days: list[date], drivers: list[str]) -> pd.DataFrame:
     """Feature rows for ``days`` (plus a week of warm-up so D-7 drivers exist)."""
     if not days:
@@ -642,4 +674,6 @@ def build(h: History, target: str, days: list[date], drivers: list[str]) -> pd.D
     if not frames:
         return pd.DataFrame()
     frame = add_morning(add_lags(pd.concat(frames), h, target, drivers), h, target)
+    if target == "load":
+        frame = add_4cp(frame, h)
     return frame[frame["day"].isin(set(days))]

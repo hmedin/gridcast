@@ -144,6 +144,7 @@ LOAD_FEAT_COLS = {
         for z in ("coast", "east", "far_west", "north", "north_c", "south_c", "southern", "west")
     ],
     "holidays": ["xmas_period", "near_holiday", "spring_break"],
+    "4cp": ["cp_tmax", "cp_tmax_gap", "cp_mtd_peak", "cp_season"],
     "cold": ["ws_load", "chill"],
     "sun": ["ghi_load", "cc_load"],
     "thermal": ["enth_w", "enth_cool", "tsm3", "tsm12", "tsm24"],

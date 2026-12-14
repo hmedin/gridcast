@@ -544,3 +544,38 @@ def test_feels_per_city_differs_from_feels_of_the_average():
         weighted_load_temp(wx, "temp_c"), weighted_load_temp(wx, "dewpoint_c")
     )
     assert isinstance(per_city, pd.Series) and not per_city.equals(of_average)
+
+
+def test_4cp_inputs_use_only_settled_load_and_earlier_forecasts():
+    from datetime import date, timedelta
+
+    import numpy as np
+    import pandas as pd
+
+    from model import features
+    from model.data import History
+    from pipeline.config import operating_day_hours
+
+    days = [date(2026, 7, 1) + timedelta(days=k) for k in range(5)]
+    hours = operating_day_hours(days[0]).append([operating_day_hours(d) for d in days[1:]])
+    load = pd.Series(60_000.0, index=hours)
+    d = days[-1]
+    load[operating_day_hours(d - timedelta(days=1))] = 99_000.0  # D-1: not settled at issue
+    load[operating_day_hours(d)] = 99_000.0  # D itself
+    load[operating_day_hours(days[1])[17]] = 70_000.0  # a real month-to-date peak
+    frame = pd.DataFrame(
+        {
+            "day": [x for x in days for _ in range(24)],
+            "t_w": np.r_[[30.0] * 24, [33.0] * 24, [31.0] * 24, [32.0] * 24, [35.0] * 24],
+            "dow": 2,
+            "holiday": 0,
+        },
+        index=hours,
+    )
+    h = History(load=load, renew={}, weather=pd.DataFrame(), ercot=pd.DataFrame())
+    out = features.add_4cp(frame, h)
+    last = out[out["day"] == d].iloc[0]
+    assert last["cp_mtd_peak"] == 70_000.0  # D-1 and D excluded
+    assert last["cp_tmax_gap"] == 35.0 - 33.0  # vs the hottest earlier forecast this month
+    assert np.isnan(out[out["day"] == days[0]].iloc[0]["cp_tmax_gap"])
+    assert (out["cp_season"] == 1.0).all()

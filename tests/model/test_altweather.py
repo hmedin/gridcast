@@ -85,3 +85,29 @@ def test_alt_source_feeds_the_linear_models():
         assert np.allclose(load_hybrid.blended_dew(df), [20.0])  # no alt dewpoint: HRRR's
     finally:
         load_hybrid.NBM_SOURCE, load_hybrid.NBM_WEIGHT = saved
+
+
+def test_multi_frame_averages_mos_and_open_meteo_models():
+    day = date(2026, 7, 22)
+    hours = operating_day_hours(day)
+    run = pd.Timestamp("2026-07-21T06:00Z")
+    mos_rows = pd.DataFrame(
+        [
+            {"run_time": run, "point": pt, "valid_time": t, "temp_c": 30.0, "dewpoint_c": 20.0}
+            for pt in mos.STATION
+            for t in pd.date_range(
+                hours[0] - pd.Timedelta(hours=3), hours[-1] + pd.Timedelta(hours=3), freq="3h"
+            )
+        ]
+    )
+    om = pd.DataFrame(
+        [
+            {"valid_time": t, "point": pt, "model": m, "temp_c": v, "dewpoint_c": 22.0}
+            for m, v in (("gfs_seamless", 32.0), ("icon_seamless", 34.0))
+            for pt in mos.STATION
+            for t in hours
+        ]
+    )
+    out = altweather.multi_frame(mos_rows, om, day, hours)
+    assert np.allclose(out["lin_alt_t_w"], 32.0)  # mean of 30, 32, 34
+    assert np.allclose(out["lin_alt_td_w"], (20.0 + 22.0 + 22.0) / 3)

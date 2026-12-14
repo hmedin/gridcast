@@ -28,7 +28,7 @@ from sqlalchemy import Engine, insert, select, text
 
 from db.models import ErcotForecastSnapshot, Forecast, JobGap
 from db.session import get_engine
-from model import baselines, features, feedback, train
+from model import baselines, features, feedback, kalman, train
 from model.data import load_history
 from pipeline.config import CT, UTC, issue_time, operating_day_hours
 from pipeline.jobs import job_run, setup_logging
@@ -132,7 +132,9 @@ def input_gaps(test: pd.DataFrame, target: str) -> list[str]:
     return [c for c in cols if c not in test or test[c].isna().all()]
 
 
-def member_history(df: pd.DataFrame, past: pd.DataFrame) -> pd.DataFrame:
+def member_history(
+    df: pd.DataFrame, past: pd.DataFrame, extra_actual: pd.Series | None = None
+) -> pd.DataFrame:
     """Past member forecasts (``past``: operating_day, interval_start, model, forecast_mw)
     joined to actual load in ``df`` (rows of the feature frame, with ``y`` and ``hour``):
     one row per hour with day, hour, actual and an m_* column per member."""
@@ -143,6 +145,8 @@ def member_history(df: pd.DataFrame, past: pd.DataFrame) -> pd.DataFrame:
     )
     wide.index = pd.to_datetime(wide.index, utc=True)
     known = df[["day", "hour", "y"]].rename(columns={"y": "actual"})
+    if extra_actual is not None and len(extra_actual):  # e.g. D-1 morning, real-time load
+        known["actual"] = known["actual"].fillna(extra_actual.reindex(known.index))
     out = wide.join(known, how="inner")
     return out[out["actual"].notna()]
 
@@ -196,7 +200,14 @@ def forecast_rows(
         new = pd.Series(new, index=test.index)
         shift = new - pred
         pred, lo, hi = new, lo + shift, hi + shift
+        if kalman.SHADOW:  # unscored, unlocked side forecast for the live comparison
+            today = pd.DataFrame(members, index=test.index).assign(day=day)
+            shadow = kalman.live_forecast(member_history(df, past_members, rt_load), today)
+            if shadow is None:
+                log.info("load: Kalman shadow forecast incomplete, not stored")
     raw, version = None, train.VERSION
+    if not (members and kalman.SHADOW):
+        shadow = None
     if members and feedback.LIVE:
         # recent-misses correction: errors of past *uncorrected* forecasts through D-2
         # and D-1's morning against real-time load; stored raw so it never feeds on itself
@@ -244,6 +255,17 @@ def forecast_rows(
                 "model_version": version,
             }
         )
+        if shadow is not None:
+            rows.append(
+                {
+                    **common,
+                    "model": "shadow_kalman",
+                    "forecast_mw": float(shadow[ts]),
+                    "p10_mw": None,
+                    "p90_mw": None,
+                    "model_version": f"{train.VERSION}+kal",
+                }
+            )
         if raw is not None:  # uncorrected forecast, for the correction's own errors
             rows.append(
                 {
@@ -371,7 +393,7 @@ def issue(
         check_can_issue(day, now, already)
     h = load_history(engine, day - train.TRAIN_WINDOW - timedelta(days=8), day + timedelta(days=1))
     rows, missing, notes = [], [], []
-    past = past_members(engine, day)
+    past = past_members(engine, day, days=kalman.SHADOW_DAYS)
     raw, rt = past_raw(engine, day), rt_morning(engine, day)
     for target in TARGETS:
         load = target == "load"

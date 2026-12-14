@@ -235,7 +235,9 @@ def main() -> None:
     p.add_argument("--ridge-enthalpy", action="store_true", help="load: enthalpy in ridge/curves")
     p.add_argument("--ridge-feels", action="store_true", help="load: heat-index curves (+feels)")
     p.add_argument("--ridge-cloud", action="store_true", help="load: sun x heat in ridge/curves")
-    p.add_argument("--alt-linear", choices=["mos", "ercot"], help="load: other temps (cache)")
+    p.add_argument(
+        "--alt-linear", choices=["mos", "ercot", "multi"], help="load: other temps (cache)"
+    )
     p.add_argument(
         "--nbm-grid-linear", action="store_true", help="load: hourly NBM grid in linear models"
     )
