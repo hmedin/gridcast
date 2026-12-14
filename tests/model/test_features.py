@@ -426,14 +426,18 @@ def test_region_columns_include_second_source_wind():
     assert "e_ws_cap" in cols and "e_wd_sin_cap" in cols and "g_t_w" not in cols
 
 
-def test_holiday_period_flags():
+def test_holiday_period_flags(monkeypatch):
     from datetime import date as _d
 
+    from model import features
     from model.features import holiday_period, near_holiday
 
     assert holiday_period(_d(2026, 12, 24)) and holiday_period(_d(2027, 1, 2))
     assert not holiday_period(_d(2026, 12, 19)) and not holiday_period(_d(2027, 1, 3))
-    assert near_holiday(_d(2026, 1, 20))  # Tuesday after MLK Day
+    assert near_holiday(_d(2026, 9, 8))  # Tuesday after Labor Day
+    assert not near_holiday(_d(2026, 1, 20))  # MLK is minor under graded holidays
+    monkeypatch.setattr(features, "HOLIDAY_SET", "tx")
+    assert near_holiday(_d(2026, 1, 20))  # Tuesday after MLK Day (v10 calendar)
     assert not near_holiday(_d(2026, 1, 19))  # the holiday itself
     assert not near_holiday(_d(2026, 11, 28))  # a weekend day
 
@@ -626,3 +630,38 @@ def test_growth_level_is_the_trailing_year_through_d_minus_2():
     late[late.index >= end] = 1e9  # D-1 onward never used
     assert features.growth_level(late, d) == lvl
     assert features.growth_level(load[load.index > end - pd.Timedelta(days=100)], d) is None
+
+
+def test_graded_holidays_skip_texas_only_observances(monkeypatch):
+    from datetime import date
+
+    import pandas as pd
+
+    from model import features
+
+    k = features.holiday_kind
+    assert k(date(2026, 11, 26)) == 2 and k(date(2026, 12, 26)) == 2  # Thanksgiving, Dec 26
+    assert k(date(2026, 1, 19)) == 1  # MLK (shares the day with Confederate Memorial Day)
+    assert k(date(2026, 7, 3)) == 1  # Independence Day (observed)
+    assert k(date(2026, 3, 31)) == 0 and k(date(2026, 8, 27)) == 0  # Cesar Chavez, LBJ
+    assert k(date(2026, 3, 10)) == 0
+    hours = pd.date_range("2026-03-31T05:00Z", periods=24, freq="h")
+    monkeypatch.setattr(features, "HOLIDAY_SET", "tx")
+    assert features.calendar_features(hours)["holiday"].eq(1).all()  # "tx" (v10) unchanged
+    monkeypatch.setattr(features, "HOLIDAY_SET", "graded")
+    cal = features.calendar_features(hours)
+    assert cal["holiday"].eq(0).all() and cal["holiday_minor"].eq(0).all()
+    mlk = features.calendar_features(pd.date_range("2026-01-19T06:00Z", periods=24, freq="h"))
+    assert mlk["holiday"].eq(0).all() and mlk["holiday_minor"].eq(1).all()
+
+
+def test_major_holiday_set_has_no_minor_flag(monkeypatch):
+    import pandas as pd
+
+    from model import features
+
+    monkeypatch.setattr(features, "HOLIDAY_SET", "major")
+    mlk = features.calendar_features(pd.date_range("2026-01-19T06:00Z", periods=24, freq="h"))
+    assert mlk["holiday"].eq(0).all() and mlk["holiday_minor"].eq(0).all()
+    tg = features.calendar_features(pd.date_range("2026-11-26T06:00Z", periods=24, freq="h"))
+    assert tg["holiday"].eq(1).all()

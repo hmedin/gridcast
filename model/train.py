@@ -58,7 +58,13 @@ BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 # hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v10"
+VERSION = "lgbm-v11"
+# v11 (2026-12-14): graded holidays (features.HOLIDAY_SET): the holiday flag only for
+# days most businesses close (New Year's, Memorial, July 4, Labor, Thanksgiving + Friday,
+# Christmas Eve/Day/26th), a holiday_minor flag for federal/bank and observed days, and
+# nothing for Texas-only observances. Backtest: holidays 1,355 -> 1,089 MW, other days
+# unchanged, full year 1,052 -> 1,043 (-9.6, interval -24.4 to +4.4: below the bar,
+# switched on with the owner's OK before Christmas).
 # v10 (2026-12-14): before re-weighting, the plain LightGBM member is shifted by minus
 # its mean error per Central hour over the 28 days through D-2 (model.aggregate.DEBIAS):
 # trees can't extrapolate load growth, so it ran ~700 MW low. Backtest -21 MW vs v9.
@@ -81,6 +87,8 @@ def feature_columns(target: str, columns: list[str]) -> list[str]:
         extra = LOAD_EXTRA + [c for g in sorted(LOAD_FEATS) for c in LOAD_FEAT_COLS.get(g, [])]
         if "zonecloud" in LOAD_FEATS:
             extra += [c for c in columns if c.startswith("cc_z_")]
+        if features.HOLIDAY_SET == "graded":
+            extra = ["holiday_minor", *extra]
         out = CALENDAR + weather + lags + [c for c in extra if c in columns]
         return [c for c in out if not dropped(c)]
     if target == "solar":

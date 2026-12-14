@@ -34,6 +34,55 @@ CAPACITY_WINDOW = timedelta(days=30)
 SUN_LAT, SUN_LON = 31.5, -100.0  # centre of ERCOT, for sun position
 
 _TX_HOLIDAYS = holidays.country_holidays("US", subdiv="TX", years=range(2020, 2031))
+# Which days count as holidays for load (backtest --holiday-set). "tx": every day in
+# the Texas calendar (v10 and earlier), including state observances nobody takes off
+# (Cesar Chavez, LBJ, San Jacinto, ...). "graded": ``holiday`` only for days most
+# businesses close, ``holiday_minor`` for federal/bank holidays and observed days,
+# nothing for Texas-only observances. "major": as graded but no minor flag at all.
+HOLIDAY_SET = "graded"  # lgbm-v11 (2026-12-14); "tx" before
+MAJOR_HOLIDAYS = frozenset(
+    {
+        "New Year's Day",
+        "Memorial Day",
+        "Independence Day",
+        "Labor Day",
+        "Thanksgiving Day",
+        "Friday After Thanksgiving",
+        "Christmas Eve",
+        "Christmas Day",
+        "Day After Christmas",
+    }
+)
+MINOR_HOLIDAYS = frozenset(
+    {
+        "Martin Luther King Jr. Day",
+        "Presidents' Day",
+        "Good Friday",
+        "Juneteenth National Independence Day",
+        "Veterans Day",
+    }
+)
+
+
+def holiday_kind(d) -> int:
+    """2 major holiday, 1 minor (federal/bank, or any observed day), 0 otherwise."""
+    names = _TX_HOLIDAYS.get(d)
+    if not names:
+        return 0
+    parts = [p.strip() for p in names.split(";")]
+    if any(p in MAJOR_HOLIDAYS for p in parts):
+        return 2
+    if any(p in MINOR_HOLIDAYS or p.endswith("(observed)") for p in parts):
+        return 1
+    return 0
+
+
+def is_holiday(d) -> bool:
+    """The ``holiday`` flag under the active HOLIDAY_SET."""
+    if HOLIDAY_SET in ("graded", "major"):
+        return holiday_kind(d) == 2
+    return d in _TX_HOLIDAYS
+
 
 ROLE_POINTS = {
     role: [p.name for p in POINTS if p.role == role] for role in ("load", "solar", "wind")
@@ -111,7 +160,10 @@ def calendar_features(hours: pd.DatetimeIndex) -> pd.DataFrame:
             "hour": local.hour,
             "dow": local.dayofweek,
             "weekend": (local.dayofweek >= 5).astype(int),
-            "holiday": [int(d in _TX_HOLIDAYS) for d in local.date],
+            "holiday": [int(is_holiday(d)) for d in local.date],
+            "holiday_minor": [
+                int(HOLIDAY_SET == "graded" and holiday_kind(d) == 1) for d in local.date
+            ],
             "doy_sin": np.sin(2 * np.pi * doy / 365.25),
             "doy_cos": np.cos(2 * np.pi * doy / 365.25),
             # holiday periods (load experiment, used only with train.LOAD_FEATS "holidays")
@@ -131,9 +183,9 @@ def holiday_period(d) -> bool:
 def near_holiday(d) -> bool:
     """A non-holiday weekday next to a holiday (bridge days, e.g. the Friday after
     Thanksgiving)."""
-    if d in _TX_HOLIDAYS or d.weekday() >= 5:
+    if is_holiday(d) or d.weekday() >= 5:
         return False
-    return any((d + timedelta(days=k)) in _TX_HOLIDAYS for k in (-1, 1))
+    return any(is_holiday(d + timedelta(days=k)) for k in (-1, 1))
 
 
 def sun_elevation(hours: pd.DatetimeIndex) -> pd.Series:

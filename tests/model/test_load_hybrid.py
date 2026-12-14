@@ -171,7 +171,7 @@ def test_per_hour_curves_replace_the_plain_half_and_extrapolate():
 def test_v9_load_is_a_reweighted_three_way_blend():
     from model import load_hybrid
 
-    assert train.VERSION == "lgbm-v10" and train.AGGREGATE
+    assert train.VERSION == "lgbm-v11" and train.AGGREGATE
     assert load_hybrid.CURVES and load_hybrid.CURVES_THIRD
 
 
