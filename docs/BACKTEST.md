@@ -359,3 +359,28 @@ with a perfect temperature (linear estimate); all year 1100 -> 1050. So ~90% of 
 remaining error is not temperature (behaviour, large flexible loads, demand response,
 noise), and better weather inputs can only close a small part of the gap. Temperature
 does explain over half of the summer-evening low bias.
+
+## Other weather for load, and lgbm-v9 (2026-12-13)
+
+Full-year 2026 backtests (2026-01-01..2026-12-12, optimistic: choices were tuned on this
+period), each re-weighted like v8 and compared with v8 (agginvmse28, MAE 1100.3, MAPE 1.874%):
+
+| Run | What changed | MAE | MAPE | vs v8 (7-day blocks) |
+|---|---|---|---|---|
+| mos50 | linear models: 50/50 HRRR + GFS MOS (06Z run of D-1) | 1073.0 | 1.829% | -27.4 (-50.1 to -4.2), better |
+| mos100 | linear models: MOS only | 1121.9 | 1.910% | +21.6, not clear |
+| ercot100 | linear models: ERCOT's own zone temperatures | 1112.2 | 1.884% | +11.9, not clear |
+| ercotall | ERCOT's temperatures in all three models | 1111.4 | 1.885% | +11.1, not clear |
+
+- ERCOT's temperatures are ERCOT's benchmark input, so they were a backtest-only test
+  (never live). They didn't help: the gap to ERCOT is not its weather forecast.
+- Averaging whole v8 and mos100 forecasts gave about the same as mos50 (1075.0), so the
+  gain is from combining independent weather errors (ERCOT's "M" forecast design).
+- **lgbm-v9 = mos50.** Live from the 2026-12-15 forecast. The run from the database copy
+  of MOS (pipeline.mos) reproduces the cache run exactly. Server dry run: 6 min 06 s,
+  604 MB.
+
+Nov-Dec 2026 gap (v8 vs ERCOT): 10 days carry 75% of it; on 9 of them HRRR load-weighted
+temperature ran 0.6-1.7 C cool vs airport observations, plus Thanksgiving (+1.7 GW).
+Recent-misses correction refitted on v8: (a, b) = (0.17, 0.30); live, switching on after 14
+days of v8+ uncorrected forecasts (stored as model gridcast_raw).
