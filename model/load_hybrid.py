@@ -36,11 +36,21 @@ NBM_SOURCE = "alt"  # v9: GFS MOS (features.ALT_LINEAR); v8 used "station" (NBM)
 _SRC = {"station": "nbm_t_w", "grid": "lin_g_t_w", "alt": "lin_alt_t_w"}  # alt: altweather
 
 
+# Share of NBM station temperature mixed in as a third source next to HRRR and the
+# NBM_SOURCE one (MOS in v9); taken from HRRR's share. 0 = v9.
+THIRD_NBM = 0.0
+
+
 def _blend(df: pd.DataFrame, hrrr: str, nbm: str) -> np.ndarray:
-    t = df[hrrr].astype(float)
+    h = df[hrrr].astype(float)
+    t = h
     if nbm in df:
         n = df[nbm].astype(float)
-        t = (1 - NBM_WEIGHT) * t + NBM_WEIGHT * n.where(n.notna(), t)
+        t = (1 - NBM_WEIGHT) * h + NBM_WEIGHT * n.where(n.notna(), h)
+    third = hrrr.replace("t_w", "nbm_t_w").replace("td_w", "nbm_td_w")
+    if THIRD_NBM and third in df and third != nbm:
+        x = df[third].astype(float)
+        t = t + THIRD_NBM * (x.where(x.notna(), h) - h)
     return t.to_numpy()
 
 

@@ -84,19 +84,45 @@ def run(h, target: str, test_days: list[date], retrain_days: int = 7) -> pd.Data
     return pd.concat(out) if out else pd.DataFrame()
 
 
+def live_steps(res: pd.DataFrame, target: str, use_feedback: bool = False) -> pd.DataFrame:
+    """The live steps after the models, in model.issue.forecast_rows' order: per-hour
+    re-weighting of the load members, the optional recent-misses correction on that,
+    and the Kalman shadow (from the members) as its own column, never in ``gridcast``."""
+    from model import aggregate, feedback, kalman
+
+    if target != "load" or res.empty or not aggregate.member_cols(res):
+        return res
+    if train.AGGREGATE:
+        res, _ = aggregate.apply_backtest(res, aggregate.LIVE_METHOD, window=aggregate.LIVE_WINDOW)
+        res = res.rename(columns={"blend": "equal_blend"})
+    if kalman.SHADOW:
+        res["shadow_kalman"] = kalman.apply_backtest(res, kalman.Q)
+    if use_feedback:
+        res, coef = feedback.apply_backtest(res)
+        print(f"feedback: last fitted a, b = {coef}")
+    return res
+
+
+SIDE_MODELS = ("baseline", "shadow_kalman")
+
+
 def summary(res: pd.DataFrame, target: str) -> pd.DataFrame:
-    """One row per forecaster, scored on hours where all three and the actual exist."""
-    common = res.dropna(subset=["actual", "gridcast", "ercot", "baseline"])
+    """One row per forecaster. The hours are those where the actual, gridcast and ERCOT
+    all exist (as in grading); side models are scored on those minus their own gaps."""
+    common = res.dropna(subset=["actual", "gridcast", "ercot"])
     rows = []
-    for who in ("gridcast", "ercot", "baseline"):
-        r = {"forecaster": who, "MAE_MW": mae(common["actual"], common[who])}
+    for who in ("gridcast", "ercot", *(m for m in SIDE_MODELS if m in common)):
+        f = common.dropna(subset=[who])
+        if f.empty:
+            continue
+        r = {"forecaster": who, "MAE_MW": mae(f["actual"], f[who])}
         if target == "load":
-            r["MAPE_%"] = mape(common["actual"], common[who])
+            r["MAPE_%"] = mape(f["actual"], f[who])
         else:
-            r["nMAE_%"] = 100 * r["MAE_MW"] / common["cap"].mean()
-            if "potential" in common:  # graded against what the fleet could have produced
-                r["MAE_vs_potential_MW"] = mae(common["potential"], common[who])
-                r["nMAE_vs_potential_%"] = 100 * r["MAE_vs_potential_MW"] / common["cap"].mean()
+            r["nMAE_%"] = 100 * r["MAE_MW"] / f["cap"].mean()
+            if "potential" in f:  # graded against what the fleet could have produced
+                r["MAE_vs_potential_MW"] = mae(f["potential"], f[who])
+                r["nMAE_vs_potential_%"] = 100 * r["MAE_vs_potential_MW"] / f["cap"].mean()
         rows.append(r)
     daily = common.groupby("day").apply(
         lambda g: pd.Series(
@@ -159,6 +185,8 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "LOAD_DROP": sorted(train.LOAD_DROP),
             "LOAD_FEATS": sorted(train.LOAD_FEATS),
             "FEEDBACK": bool(getattr(args, "feedback", False)),
+            "AGGREGATE": train.AGGREGATE,
+            "KALMAN_SHADOW": __import__("model.kalman").kalman.SHADOW,
             "PEAK_WEIGHT": train.PEAK_WEIGHT,
             "RIDGE_ENTHALPY": __import__("model.load_hybrid").load_hybrid.ENTHALPY,
             "RIDGE_FEELS": __import__("model.load_hybrid").load_hybrid.FEELS,
@@ -168,6 +196,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "CLEAN_HOLIDAY_LAGS": features.CLEAN_HOLIDAY_LAGS,
             "NBM_SOURCE": __import__("model.load_hybrid").load_hybrid.NBM_SOURCE,
             "NBM_WEIGHT": __import__("model.load_hybrid").load_hybrid.NBM_WEIGHT,
+            "THIRD_NBM": __import__("model.load_hybrid").load_hybrid.THIRD_NBM,
             "RIDGE_RECENCY": __import__("model.load_hybrid").load_hybrid.RECENCY,
             "USE_FEELS": features.USE_FEELS,
             "LOAD_MONOTONE": train.LOAD_MONOTONE,
@@ -244,6 +273,7 @@ def main() -> None:
         "--nbm-grid-linear", action="store_true", help="load: hourly NBM grid in linear models"
     )
     p.add_argument("--nbm-weight", type=float, help="load: NBM share of linear-model temps")
+    p.add_argument("--third-nbm", type=float, help="load: NBM station share as a 3rd source")
     p.add_argument("--fourcp-drop", action="store_true", help="load: train without 4CP hours")
     p.add_argument(
         "--ridge-recency", action="store_true", help="load: lagged temperatures in ridge/curves"
@@ -356,6 +386,8 @@ def main() -> None:
 
         _lh.NBM_SOURCE = "grid"
         features.LINEAR_NBM_GRID = True
+    if a.third_nbm is not None:
+        load_hybrid.THIRD_NBM = a.third_nbm
     if a.nbm_weight is not None:
         from model import load_hybrid as _lh
 
@@ -419,12 +451,7 @@ def main() -> None:
     if a.linear_tree:
         train.PARAMS["linear_tree"] = True
         train.PARAMS["objective"] = "huber"  # L1 is not allowed with linear trees
-    res = run(h, a.target, test_days, a.retrain_days)
-    if a.feedback and a.target == "load" and len(res):
-        from model import feedback
-
-        res, coef = feedback.apply_backtest(res)
-        print(f"feedback: last fitted a, b = {coef}")
+    res = live_steps(run(h, a.target, test_days, a.retrain_days), a.target, a.feedback)
     if res.empty:
         print("no testable days (need weather, actuals and 60 training days)")
         return

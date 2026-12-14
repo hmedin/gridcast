@@ -279,3 +279,20 @@ def test_v9_linear_models_mix_hrrr_and_mos_50_50():
     assert load_hybrid.NBM_WEIGHT == 0.5
     df = pd.DataFrame({"t_w": [30.0, 30.0], "lin_alt_t_w": [34.0, np.nan], "td_w": [20.0, 20.0]})
     assert np.allclose(load_hybrid.blended_temp(df), [32.0, 30.0])  # no MOS: HRRR alone
+
+
+def test_third_nbm_takes_its_share_from_hrrr(monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    df = pd.DataFrame({"t_w": [30.0, 30.0], "lin_alt_t_w": [33.0, 33.0], "nbm_t_w": [36.0, np.nan]})
+    monkeypatch.setattr(load_hybrid, "NBM_SOURCE", "alt")
+    monkeypatch.setattr(load_hybrid, "NBM_WEIGHT", 1 / 3)
+    monkeypatch.setattr(load_hybrid, "THIRD_NBM", 1 / 3)
+    t = load_hybrid.blended_temp(df)
+    assert np.isclose(t[0], 33.0)  # (30 + 33 + 36) / 3
+    assert np.isclose(t[1], 31.0)  # NBM missing: its share falls back to HRRR
+    monkeypatch.setattr(load_hybrid, "THIRD_NBM", 0.0)
+    assert np.isclose(load_hybrid.blended_temp(df)[0], 31.0)  # v9-style two-way at 1/3
