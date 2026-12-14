@@ -118,8 +118,9 @@ def om_weighted(table: pd.DataFrame, hours: pd.DatetimeIndex) -> pd.DataFrame:
     out = {}
     for model, g in r.groupby("model"):
         wx = g.pivot_table(index="valid_time", columns="point", values=["temp_c", "dewpoint_c"])
-        out[(model, "t")] = weighted_load_temp(wx, "temp_c").reindex(hours)
-        out[(model, "td")] = weighted_load_temp(wx, "dewpoint_c").reindex(hours)
+        for var, key in (("temp_c", "t"), ("dewpoint_c", "td")):
+            if var in wx.columns.get_level_values(0):  # a model can lack a variable some days
+                out[(model, key)] = weighted_load_temp(wx, var).reindex(hours)
     return pd.DataFrame(out, index=hours)
 
 

@@ -384,3 +384,16 @@ Nov-Dec 2026 gap (v8 vs ERCOT): 10 days carry 75% of it; on 9 of them HRRR load-
 temperature ran 0.6-1.7 C cool vs airport observations, plus Thanksgiving (+1.7 GW).
 Recent-misses correction refitted on v8: (a, b) = (0.17, 0.30); live, switching on after 14
 days of v8+ uncorrected forecasts (stored as model gridcast_raw).
+
+## After v9: Kalman, model pools, 4CP, more weather (2026-12-14)
+
+Full-year 2026 load backtests vs v9 (mos50dbv8, MAE 1073.0, MAPE 1.829%); optimistic.
+
+| Test | Result vs v9 | Verdict |
+|---|---|---|
+| Kalman per-hour filters on [1, m_plain, m_curves, m_hybrid], q=1e-4, D-2 + D-1 morning | -18.4 MW (-39.9 to +2.4); bias -175 -> -3; flat over q 1e-5..1e-4 and both halves | not clear -> **live shadow** (model shadow_kalman, graded, unlocked) |
+| Recent-misses correction (live, on from ~Dec 29) | -15.1 MW (-45.0 to +11.0) | not clear (Kalman vs it: -3.2) |
+| Pool with 90/180-day window copies (invmse or Kalman) | +54 to +96 MW | worse |
+| 4CP-expectation inputs (--load-feats 4cp) | +0.9 MW; Jun-Sep weekday 2-8 PM MAE 1390 -> 1341 | not clear over the year; retest summer 2027 |
+| 4CP + Kalman | -16.6 MW | no extra gain |
+| Multi-weather (MOS + Open-Meteo GFS/ICON/GEM/ECMWF/JMA, 2-day-old runs) 50/50 with HRRR | +37.0 MW; summer 6-9 PM bias -991 | worse; dropped (Open-Meteo previous-runs semantics not independently verified) |
