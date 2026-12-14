@@ -204,6 +204,11 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "OBS_CORRECT": [features.OBS_CORRECT, list(features.OBS_VARS)],
             "CURVE_LAGS": list(__import__("model.load_hybrid").load_hybrid.LAG_COLS),
             "LINEAR_HALF_LIFE": __import__("model.load_hybrid").load_hybrid.LINEAR_HALF_LIFE,
+            "GAM": [
+                __import__("model.load_hybrid").load_hybrid.GAM,
+                __import__("model.gam").gam.LAM_T,
+                __import__("model.gam").gam.LAM_H,
+            ],
             "ROBUST_LINEAR": [
                 __import__("model.load_hybrid").load_hybrid.ROBUST_ITERS,
                 __import__("model.load_hybrid").load_hybrid.HUBER_K,
@@ -295,6 +300,8 @@ def main() -> None:
     )
     p.add_argument("--obs-dew", action="store_true", help="load: also correct dewpoint")
     p.add_argument("--curve-lags", help="load: comma list of the curves' lag inputs, or none")
+    p.add_argument("--gam", action="store_true", help="load: add a GAM as a 4th member")
+    p.add_argument("--gam-lam", help="load: GAM penalties LAM_T,LAM_H")
     p.add_argument("--linear-half-life", type=float, help="load: recency half-life, linear members")
     p.add_argument("--growth-level", action="store_true", help="load: plain on load/365d level")
     p.add_argument(
@@ -414,6 +421,12 @@ def main() -> None:
         features.LINEAR_NBM_GRID = True
     if a.linear_half_life:
         load_hybrid.LINEAR_HALF_LIFE = a.linear_half_life
+    if a.gam:
+        load_hybrid.GAM = True
+    if a.gam_lam:
+        from model import gam as _gam
+
+        _gam.LAM_T, _gam.LAM_H = (float(v) for v in a.gam_lam.split(","))
     if a.curve_lags:
         load_hybrid.LAG_COLS = [] if a.curve_lags == "none" else a.curve_lags.split(",")
     if a.obs_correct:

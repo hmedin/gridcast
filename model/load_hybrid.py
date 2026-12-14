@@ -91,6 +91,8 @@ HYBRID_WEIGHT = 0.5
 CURVES = True  # v7
 CURVES_THIRD = True  # v7: plain, curves and hybrid averaged equally
 LAG_COLS = ["y_lag48", "y_lag168", "cdh_lag168", "hdh_lag168"]
+# Experiment (backtest --gam): a penalized-spline GAM as a 4th member (model.gam).
+GAM = False
 # Experiment (backtest --ridge-enthalpy): moist-air enthalpy terms in the two linear
 # models, which (unlike the trees) can't combine temperature and dewpoint themselves.
 ENTHALPY = False
@@ -314,6 +316,7 @@ class LoadBlend:
     t_range: tuple[float, float]
     curves: Curves | None = None  # replaces the plain half when set
     plain_level: bool = False  # plain model learned load / lvl365 (features.GROWTH_LEVEL)
+    gam: object | None = None  # 4th member (GAM experiment, model.gam)
 
     def _plain(self, df: pd.DataFrame) -> np.ndarray:
         p = np.asarray(self.plain.predict(df[self.cols]), float)
@@ -330,6 +333,8 @@ class LoadBlend:
     def predict(self, df: pd.DataFrame) -> np.ndarray:
         plain, hybrid = self.parts(df)
         if self.curves is not None and CURVES_THIRD:
+            if self.gam is not None:
+                return (self._plain(df) + plain + hybrid + self.gam.predict(df)) / 4.0
             return (self._plain(df) + plain + hybrid) / 3.0
         return (1 - HYBRID_WEIGHT) * plain + HYBRID_WEIGHT * hybrid
 
@@ -340,6 +345,8 @@ class LoadBlend:
         out = {"plain": self._plain(df), "hybrid": hybrid}
         if self.curves is not None:
             out["curves"] = plain
+        if self.gam is not None:
+            out["gam"] = self.gam.predict(df)
         return out
 
     def shift(self, df: pd.DataFrame) -> np.ndarray:
@@ -358,4 +365,9 @@ def fit(rows: pd.DataFrame, cols: list[str], plain, fit_lgbm) -> LoadBlend:
     base = ridge.predict(design(rows, t_range))
     residual = fit_lgbm(rows, cols, base)
     curves = fit_curves(rows, t_range) if CURVES else None
-    return LoadBlend(plain, ridge, residual, cols, t_range, curves)
+    gam = None
+    if GAM:
+        from model import gam as gam_model
+
+        gam = gam_model.fit(rows)
+    return LoadBlend(plain, ridge, residual, cols, t_range, curves, gam=gam)

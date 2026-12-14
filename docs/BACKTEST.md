@@ -509,3 +509,35 @@ No squeeze toward the mean (slope of actual on forecast 1.00). Where v12 still t
 ERCOT: November-December (839 vs 632 MW), with whole-day level misses that don't track
 temperature-forecast misses (daily correlation 0.01 vs the airports), and weekends
 (1,070 vs 1,029). Weekdays we lead (1,008 vs 1,047).
+
+## GAM as a 4th load member (2026-12-14)
+
+`model.gam` (backtest `--gam`, `--gam-lam LAM_T,LAM_H`): a penalized-spline GAM, with a
+temperature x hour tensor surface, a daily-mean temperature spline, day-type and season
+shapes over the day, humid heat, dewpoint, trend and lags. It has the same Huber
+reweighting as the linear members and holds its edge values outside the training
+temperature range. Written on our own ridge solver: pygam needs scipy < 1.17.
+
+| Run | MAE | vs v12 | GAM member alone | corr with curves' errors |
+|---|---|---|---|---|
+| v12 + GAM (1.0, 0.3) | 1,039.8 | +14.0 (+0.2 to +30.1), worse | 1,213 | 0.78 |
+| v12 + GAM (5, 1) | 1,040.7 | +14.8 (+2.7 to +26.2), worse | 1,247 | 0.81 |
+
+The members alone: curves 1,131, hybrid 1,192, plain 1,393. The GAM is a weaker
+copy of the per-hour curves. Dropped.
+
+## ERCOT got better in 2026 (diagnostic, 2026-12-14)
+
+ERCOT's day-ahead load MAE, from the actual record: November 1,154 MW (2.3%) in 2025 vs
+631 MW (1.2%) in 2026; Dec 1-11 1,239 vs 611 MW. It is lower in nearly every month of
+2026 than 2025. The weather wasn't easier: HRRR temperature error vs the airports and
+day-to-day swings were similar (Nov 0.99 vs 0.91 C, Dec 0.90 vs 1.09 C).
+
+v12 in Nov-Dec 2026: MAE 839 vs ERCOT 632. Level MSE 0.49 vs 0.36 GW^2, shape 0.68 vs
+0.33. Overnight (0-5 CT) 774 vs 489. Jan-Oct v12 leads on both level (1.00 vs 1.24) and
+shape (1.02 vs 1.10). Our daily misses are more persistent (autocorrelation lag 1:
+0.43 vs 0.37; lag 2: 0.17 vs 0.04).
+
+Next: large flexible loads (ERCOT Load Resources, 60-day SCED disclosure,
+`pipeline.load_resources`; hourly totals in the archive bucket). On 2026-09-15 488
+resources used ~4.8 GW and cut to ~3.0 GW from 3 to 6 PM.
