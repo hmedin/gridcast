@@ -202,6 +202,8 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "GROWTH_LEVEL": features.GROWTH_LEVEL,
             "HOLIDAY_SET": features.HOLIDAY_SET,
             "OBS_CORRECT": [features.OBS_CORRECT, list(features.OBS_VARS)],
+            "CURVE_LAGS": list(__import__("model.load_hybrid").load_hybrid.LAG_COLS),
+            "LINEAR_HALF_LIFE": __import__("model.load_hybrid").load_hybrid.LINEAR_HALF_LIFE,
             "ROBUST_LINEAR": [
                 __import__("model.load_hybrid").load_hybrid.ROBUST_ITERS,
                 __import__("model.load_hybrid").load_hybrid.HUBER_K,
@@ -292,6 +294,8 @@ def main() -> None:
         "--obs-correct", choices=["hrrr", "both"], help="load: airport-observed bias correction"
     )
     p.add_argument("--obs-dew", action="store_true", help="load: also correct dewpoint")
+    p.add_argument("--curve-lags", help="load: comma list of the curves' lag inputs, or none")
+    p.add_argument("--linear-half-life", type=float, help="load: recency half-life, linear members")
     p.add_argument("--growth-level", action="store_true", help="load: plain on load/365d level")
     p.add_argument(
         "--holiday-set", choices=["tx", "graded", "major"], help="load: which days are holidays"
@@ -408,6 +412,10 @@ def main() -> None:
 
         _lh.NBM_SOURCE = "grid"
         features.LINEAR_NBM_GRID = True
+    if a.linear_half_life:
+        load_hybrid.LINEAR_HALF_LIFE = a.linear_half_life
+    if a.curve_lags:
+        load_hybrid.LAG_COLS = [] if a.curve_lags == "none" else a.curve_lags.split(",")
     if a.obs_correct:
         features.OBS_CORRECT = a.obs_correct
     if a.obs_dew:

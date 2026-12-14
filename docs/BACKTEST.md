@@ -491,3 +491,21 @@ got worse, in every temperature band:
 The models already learn HRRR's steady bias from training on HRRR; a 28-day lagging
 estimate of it moves the inputs around without adding information about the next day.
 Dropped. The observations stay stored (labels, diagnostics).
+
+## After v12: what didn't help (2026-12-14)
+
+Full-year 2026 load, vs v12 (1,025.8 MW; a plain rerun reproduces it exactly); optimistic.
+
+| Test | vs v12 | Verdict |
+|---|---|---|
+| Median of the three members | +20.4 | worse |
+| Drop a member > 1.0 / 1.5 / 2.5 GW from the other two | +43.9 / +34.1 / +24.1 | worse |
+| Recent-misses correction (live from ~Dec 29) on v12 | -12.8 (-32.8 to +5.5) | not clear; Nov-Dec 842 -> 839 |
+| Weekday/weekend recent-bias correction (28-84 days, shrink 0.5-1) | +3 to +48 on top of the above | worse |
+| Curves without lags / last week only / two days ago only (`--curve-lags`) | +6.6 / +6.0 / +1.6 | no gain |
+| Recency weights for the linear members, half-life 180 / 365 days (`--linear-half-life`) | +5.7 / +0.2 | no gain |
+
+No squeeze toward the mean (slope of actual on forecast 1.00). Where v12 still trails
+ERCOT: November-December (839 vs 632 MW), with whole-day level misses that don't track
+temperature-forecast misses (daily correlation 0.01 vs the airports), and weekends
+(1,070 vs 1,029). Weekdays we lead (1,008 vs 1,047).

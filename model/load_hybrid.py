@@ -165,6 +165,7 @@ def curve_design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
     trend = np.array([(d - TREND_ORIGIN).days / 365.0 for d in df["day"]])
     lags = np.column_stack(
         [df[c].to_numpy(float) if c in df else np.full(n, np.nan) for c in LAG_COLS]
+        or [np.empty((n, 0))]
     )
     humid = np.maximum(t - 20.0, 0.0) * td
     cols = [np.ones(n), hinges(t), hinges(day_mean), humid, td, dt, season, trend, lags]
@@ -206,10 +207,14 @@ def fit_curves(rows: pd.DataFrame, t_range: tuple[float, float]) -> Curves:
         mean = np.nan_to_num(np.nanmean(np.where(np.isfinite(x), x, np.nan), axis=0))
     x = np.where(np.isfinite(x), x, mean)
     hour = rows["hour"].to_numpy(int)
+    w = recency(rows)
+    w = np.ones(len(rows)) if w is None else w
     by_hour = {
-        h: fit_ridge(x[hour == h], y[hour == h]) for h in range(24) if (hour == h).sum() > 60
+        h: fit_ridge(x[hour == h], y[hour == h], w0=w[hour == h])
+        for h in range(24)
+        if (hour == h).sum() > 60
     }
-    return Curves(by_hour, fit_ridge(x, y), t_range)
+    return Curves(by_hour, fit_ridge(x, y, w0=w), t_range)
 
 
 def design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
@@ -254,26 +259,44 @@ class Ridge:
 # hours whose residual exceeds HUBER_K robust standard deviations get weight k*s/|r|.
 # Days the weather can't explain (e.g. 2026-01-25..28, demand far below what the
 # cold implied) otherwise drag least squares' cold response down for weeks. 0 = off.
+# Experiment (backtest --linear-half-life D): recency weights for the two linear
+# members (a training day's weight halves every D days of age; None = equal).
+LINEAR_HALF_LIFE: float | None = None
+
+
+def recency(rows: pd.DataFrame) -> np.ndarray | None:
+    """Weights by age relative to the newest training day, mean 1 (None if off)."""
+    if LINEAR_HALF_LIFE is None or rows.empty:
+        return None
+    day = pd.to_datetime(rows["day"])
+    w = 0.5 ** ((day.max() - day).dt.days.to_numpy() / LINEAR_HALF_LIFE)
+    return w / w.mean()
+
+
 ROBUST_ITERS = 3  # lgbm-v12 (2026-12-14): K=1.0, -16.8 MW vs v11 (docs/BACKTEST.md)
 HUBER_K = 1.0
 
 
-def fit_ridge(x: np.ndarray, y: np.ndarray, lam: float = RIDGE_LAMBDA) -> Ridge:
+def fit_ridge(
+    x: np.ndarray, y: np.ndarray, lam: float = RIDGE_LAMBDA, w0: np.ndarray | None = None
+) -> Ridge:
+    """Ridge with an unpenalized intercept; ``w0`` optional sample weights."""
     ok = np.isfinite(x).all(axis=1) & np.isfinite(y)
     mu, sd = x[ok].mean(axis=0), x[ok].std(axis=0)
     sd[sd == 0] = 1.0
     mu[0], sd[0] = 0.0, 1.0  # intercept column stays 1 and unpenalized
     z, yy = (x[ok] - mu) / sd, y[ok]
-    w = np.ones(len(yy))
+    base = np.ones(len(yy)) if w0 is None else np.asarray(w0, float)[ok]
     pen = lam * np.eye(z.shape[1])
     pen[0, 0] = 0.0
-    coef = np.linalg.solve(z.T @ z + pen, z.T @ yy)
+    zw = z * base[:, None]
+    coef = np.linalg.solve(zw.T @ z + pen, zw.T @ yy)
     for _ in range(ROBUST_ITERS):
         r = yy - z @ coef
         s = 1.4826 * np.median(np.abs(r - np.median(r)))
         if s <= 0:
             break
-        w = np.minimum(1.0, HUBER_K * s / np.maximum(np.abs(r), 1e-9))
+        w = base * np.minimum(1.0, HUBER_K * s / np.maximum(np.abs(r), 1e-9))
         zw = z * w[:, None]
         coef = np.linalg.solve(zw.T @ z + pen, zw.T @ yy)
     return Ridge(mu, sd, coef)
@@ -331,7 +354,7 @@ def fit(rows: pd.DataFrame, cols: list[str], plain, fit_lgbm) -> LoadBlend:
     t = blended_temp(rows)
     t_range = (float(np.nanmin(t)), float(np.nanmax(t)))
     y = rows["yn"].to_numpy(float)
-    ridge = fit_ridge(design(rows, t_range), y)
+    ridge = fit_ridge(design(rows, t_range), y, w0=recency(rows))
     base = ridge.predict(design(rows, t_range))
     residual = fit_lgbm(rows, cols, base)
     curves = fit_curves(rows, t_range) if CURVES else None
