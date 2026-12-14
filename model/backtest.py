@@ -201,6 +201,11 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "CLEAN_HOLIDAY_LAGS": features.CLEAN_HOLIDAY_LAGS,
             "GROWTH_LEVEL": features.GROWTH_LEVEL,
             "HOLIDAY_SET": features.HOLIDAY_SET,
+            "OBS_CORRECT": [features.OBS_CORRECT, list(features.OBS_VARS)],
+            "ROBUST_LINEAR": [
+                __import__("model.load_hybrid").load_hybrid.ROBUST_ITERS,
+                __import__("model.load_hybrid").load_hybrid.HUBER_K,
+            ],
             "NBM_SOURCE": __import__("model.load_hybrid").load_hybrid.NBM_SOURCE,
             "NBM_WEIGHT": __import__("model.load_hybrid").load_hybrid.NBM_WEIGHT,
             "THIRD_NBM": __import__("model.load_hybrid").load_hybrid.THIRD_NBM,
@@ -282,6 +287,11 @@ def main() -> None:
     p.add_argument("--nbm-weight", type=float, help="load: NBM share of linear-model temps")
     p.add_argument("--third-nbm", type=float, help="load: NBM station share as a 3rd source")
     p.add_argument("--no-debias", action="store_true", help="load: no member debias (as v9)")
+    p.add_argument("--robust-linear", type=float, help="load: Huber k for the linear models")
+    p.add_argument(
+        "--obs-correct", choices=["hrrr", "both"], help="load: airport-observed bias correction"
+    )
+    p.add_argument("--obs-dew", action="store_true", help="load: also correct dewpoint")
     p.add_argument("--growth-level", action="store_true", help="load: plain on load/365d level")
     p.add_argument(
         "--holiday-set", choices=["tx", "graded", "major"], help="load: which days are holidays"
@@ -398,6 +408,12 @@ def main() -> None:
 
         _lh.NBM_SOURCE = "grid"
         features.LINEAR_NBM_GRID = True
+    if a.obs_correct:
+        features.OBS_CORRECT = a.obs_correct
+    if a.obs_dew:
+        features.OBS_VARS = ("temp_c", "dewpoint_c")
+    if a.robust_linear:
+        load_hybrid.ROBUST_ITERS, load_hybrid.HUBER_K = 3, a.robust_linear
     if a.holiday_set:
         features.HOLIDAY_SET = a.holiday_set
     if a.growth_level:

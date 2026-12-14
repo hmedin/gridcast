@@ -316,3 +316,26 @@ def test_plain_level_scales_the_plain_member():
     assert np.allclose(b._plain(df), 1.1)
     b.plain_level = True
     assert np.allclose(b._plain(df), [55_000.0, 57_200.0])
+
+
+def test_robust_ridge_resists_a_block_of_outliers(monkeypatch):
+    import numpy as np
+
+    from model import load_hybrid
+
+    rng = np.random.default_rng(1)
+    t = rng.uniform(-5, 25, 2000)
+    y = 50_000 - 800 * t + rng.normal(0, 300, 2000)
+    cold = t < 0
+    y_bad = y.copy()
+    y_bad[cold & (rng.uniform(size=2000) < 0.5)] -= 8_000  # demand far below what cold implies
+    x = np.column_stack([np.ones(2000), t])
+    plain = load_hybrid.fit_ridge(x, y_bad).predict(np.array([[1.0, -3.0]]))[0]
+    monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 3)
+    robust = load_hybrid.fit_ridge(x, y_bad).predict(np.array([[1.0, -3.0]]))[0]
+    truth = 50_000 + 2_400
+    assert abs(robust - truth) < abs(plain - truth) / 2
+    monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 0)
+    clean = load_hybrid.fit_ridge(x, y).coef  # off: same as before
+    monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 3)
+    assert np.allclose(load_hybrid.fit_ridge(x, y).coef, clean, rtol=0.02)

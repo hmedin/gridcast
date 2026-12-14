@@ -49,7 +49,8 @@ to charge an EV.
 - Every minute: check ERCOT's posting lists and fetch each report
   (forecasts, solar/wind, outages, hourly load, day-ahead prices) as soon
   as a new posting appears (pipeline.postings).
-- Hourly: pull NWS weather forecasts and observations.
+- Hourly: pull NWS weather forecasts and observations. Each morning: airport
+  (ASOS) observations for the load cities (pipeline.asos).
 - Daily at issue time: train/predict, store locked forecasts for all
   three targets, plus a snapshot of ERCOT's forecasts at that time.
 - Daily after the operating day ends: grade yesterday's forecasts.
@@ -67,7 +68,8 @@ to charge an EV.
 - No leakage. A forecast for day D uses only data available at issue
   time (10:00 US/Central on day D-1).
 - Use weather FORECASTS as model inputs, never observed weather for the
-  target day. Observed weather is for labels and analysis only.
+  target day. Observed weather is for labels and analysis, and for measuring
+  how far past forecasts ran off (bias correction), using only days up to D-2.
 - Forecasts are append-only. Never overwrite, edit, or regenerate a
   locked forecast; the scorecard must be honest.
 - Compare against ERCOT's forecasts as published at the same issue

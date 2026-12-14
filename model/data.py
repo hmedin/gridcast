@@ -31,6 +31,10 @@ class History:
     ecmwf: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source ECMWF_SOURCE
     wind10: pd.DataFrame = field(default_factory=pd.DataFrame)  # HRRR 10 m wind (pipeline.wind10)
     mos: pd.DataFrame = field(default_factory=pd.DataFrame)  # GFS MOS rows (pipeline.mos)
+    # airport observations (station, obs_time, temp_c, dewpoint_c), for forecast-bias
+    # correction only (features.OBS_CORRECT; the warm-up covers its 28-day window)
+    obs: pd.DataFrame = field(default_factory=pd.DataFrame)
+    cache: dict = field(default_factory=dict, repr=False, compare=False)  # per-History memo
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -103,6 +107,12 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         "run_time",
         "valid_time",
     )
+    obs = _utc(
+        archive.read(engine, "weather_obs", a, b).reindex(
+            columns=["station", "obs_time", "temp_c", "dewpoint_c"]
+        ),
+        "obs_time",
+    )
     nbm = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbm")
     nbm = _utc(
         nbm.reindex(
@@ -166,6 +176,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         ecmwf=ecmwf,
         wind10=wind10,
         mos=mos,
+        obs=obs,
     )
 
 

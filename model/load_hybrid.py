@@ -250,15 +250,33 @@ class Ridge:
         return ((x - self.mu) / self.sd) @ self.coef
 
 
+# Robust linear fits (backtest --robust-linear): Huber reweighting, ROBUST_ITERS rounds,
+# hours whose residual exceeds HUBER_K robust standard deviations get weight k*s/|r|.
+# Days the weather can't explain (e.g. 2026-01-25..28, demand far below what the
+# cold implied) otherwise drag least squares' cold response down for weeks. 0 = off.
+ROBUST_ITERS = 0
+HUBER_K = 1.5
+
+
 def fit_ridge(x: np.ndarray, y: np.ndarray, lam: float = RIDGE_LAMBDA) -> Ridge:
     ok = np.isfinite(x).all(axis=1) & np.isfinite(y)
     mu, sd = x[ok].mean(axis=0), x[ok].std(axis=0)
     sd[sd == 0] = 1.0
     mu[0], sd[0] = 0.0, 1.0  # intercept column stays 1 and unpenalized
-    z = (x[ok] - mu) / sd
-    a = z.T @ z + lam * np.eye(z.shape[1])
-    a[0, 0] -= lam
-    return Ridge(mu, sd, np.linalg.solve(a, z.T @ y[ok]))
+    z, yy = (x[ok] - mu) / sd, y[ok]
+    w = np.ones(len(yy))
+    pen = lam * np.eye(z.shape[1])
+    pen[0, 0] = 0.0
+    coef = np.linalg.solve(z.T @ z + pen, z.T @ yy)
+    for _ in range(ROBUST_ITERS):
+        r = yy - z @ coef
+        s = 1.4826 * np.median(np.abs(r - np.median(r)))
+        if s <= 0:
+            break
+        w = np.minimum(1.0, HUBER_K * s / np.maximum(np.abs(r), 1e-9))
+        zw = z * w[:, None]
+        coef = np.linalg.solve(zw.T @ z + pen, zw.T @ yy)
+    return Ridge(mu, sd, coef)
 
 
 @dataclass
