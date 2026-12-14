@@ -105,6 +105,9 @@ def backfill(start: date, end: date) -> int:
 
 
 def main() -> None:
+    from dotenv import load_dotenv
+
+    load_dotenv()  # bucket and ERCOT credentials (no database connection here)
     setup_logging()
     p = argparse.ArgumentParser()
     p.add_argument("--start", type=date.fromisoformat, required=True)
