@@ -102,3 +102,11 @@ def test_read_archive_spans_months_and_filters_the_window(tmp_path, monkeypatch)
         client=s3,
     )
     assert list(got["interval_start"]) == [pd.Timestamp("2026-01-31 23:00", tz="UTC")]
+
+
+def test_weather_assumptions_are_archived_and_scored_tables_never():
+    from pipeline import archive
+
+    t = archive.TABLES["ercot_weather_assumption"]
+    assert t.time_col == "interval_start" and "published_at" in t.key
+    assert not archive.NEVER_ARCHIVED & set(archive.TABLES)

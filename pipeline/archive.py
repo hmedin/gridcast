@@ -47,6 +47,10 @@ TABLES: dict[str, Table] = {
         Table("ercot_fuel_mix", "interval_start", ("interval_start", "fuel")),
         Table("weather_forecast", "valid_time", ("source", "run_time", "point", "valid_time")),
         Table("weather_wind10", "valid_time", ("run_time", "point", "valid_time")),
+        # ERCOT's zone temperature postings: ~2,300 rows a day, read by nothing live
+        Table(
+            "ercot_weather_assumption", "interval_start", ("published_at", "interval_start", "zone")
+        ),
     )
 }
 NEVER_ARCHIVED = frozenset({"forecast", "ercot_forecast_snapshot", "grade"})
