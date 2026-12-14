@@ -603,3 +603,26 @@ def test_holiday_safe_lag_reads_a_week_earlier_on_holidays():
     d2 = date(2026, 12, 2)  # not a holiday lag: unchanged
     f2 = pd.DataFrame({"day": d2}, index=operating_day_hours(d2))
     assert np.allclose(features.holiday_safe_lag(y, f2, 168), features.load_lag(y, f2, 168))
+
+
+def test_growth_level_is_the_trailing_year_through_d_minus_2():
+    from datetime import date
+
+    import numpy as np
+    import pandas as pd
+
+    from model import features
+
+    idx = pd.date_range("2025-01-01T06:00Z", "2026-07-01T05:00Z", freq="h")
+    load = pd.Series(
+        np.where(idx < pd.Timestamp("2026-01-01T06:00Z"), 40_000.0, 50_000.0), index=idx
+    )
+    d = date(2026, 6, 1)
+    lvl = features.growth_level(load, d)
+    end = pd.Timestamp("2026-05-31T05:00Z")  # start of D-1 (CDT)
+    w = load[(load.index >= end - pd.Timedelta(days=365)) & (load.index < end)]
+    assert lvl == w.mean() and 40_000 < lvl < 50_000
+    late = load.copy()
+    late[late.index >= end] = 1e9  # D-1 onward never used
+    assert features.growth_level(late, d) == lvl
+    assert features.growth_level(load[load.index > end - pd.Timedelta(days=100)], d) is None

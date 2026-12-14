@@ -193,10 +193,11 @@ def forecast_rows(
 
         members = {f"m_{k}": v for k, v in blend.members(test).items()}
         hist = member_history(df, past_members)
+        used, hist = aggregate.debias_live(members, test["hour"].to_numpy(int), hist, day)
         weights = aggregate.live_weights(hist, day) if len(hist) else {}
         if not weights:
             notes.append("load: no member history, members averaged equally")
-        new = aggregate.combine(members, test["hour"].to_numpy(int), weights)
+        new = aggregate.combine(used, test["hour"].to_numpy(int), weights)
         new = pd.Series(new, index=test.index)
         shift = new - pred
         pred, lo, hi = new, lo + shift, hi + shift

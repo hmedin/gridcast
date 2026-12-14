@@ -35,6 +35,60 @@ def member_cols(res: pd.DataFrame) -> list[str]:
     return sorted(c for c in res.columns if c.startswith("m_"))
 
 
+# --- lgbm-v10: remove the tree model's recent bias before weighting ------------------
+# Trees can't forecast above their training range, so with load growing the plain
+# LightGBM member runs ~700 MW low (worst at peaks). Each day its mean error per
+# Central hour over the 28 days through D-2 is subtracted, before re-weighting.
+DEBIAS = ("m_plain",)
+DEBIAS_WINDOW = 28
+DEBIAS_MIN_HOURS = 24 * 7  # less history than a week: no adjustment
+
+
+def _hours(frame: pd.DataFrame) -> np.ndarray:
+    if "hour" in frame:
+        return frame["hour"].to_numpy(int)
+    return pd.DatetimeIndex(frame.index).tz_convert("America/Chicago").hour.to_numpy()
+
+
+def debias_frame(frame: pd.DataFrame, cols: tuple[str, ...] = DEBIAS) -> pd.DataFrame:
+    """``frame`` (columns day, actual, m_*; one row per hour) with each ``cols`` member
+    shifted, day by day, by minus its mean error per Central hour over days
+    D-LAG_DAYS-DEBIAS_WINDOW+1 .. D-LAG_DAYS (known at issue). Rows without an actual
+    (e.g. the day being forecast) are adjusted but never used for the adjustment."""
+    out = frame.copy()
+    hrs = _hours(frame)
+    day = frame["day"].to_numpy()
+    for c in cols:
+        if c not in frame:
+            continue
+        err = (frame[c] - frame["actual"]).to_numpy(float)
+        adj = np.zeros(len(frame))
+        for d in sorted(set(day)):
+            lo = d - timedelta(days=LAG_DAYS + DEBIAS_WINDOW - 1)
+            hi = d - timedelta(days=LAG_DAYS)
+            past = (day >= lo) & (day <= hi) & np.isfinite(err)
+            if past.sum() < DEBIAS_MIN_HOURS:
+                continue
+            by_h = pd.Series(err[past]).groupby(hrs[past]).mean()
+            now = day == d
+            adj[now] = pd.Series(hrs[now]).map(by_h).fillna(0.0).to_numpy()
+        out[c] = frame[c] - adj
+    return out
+
+
+def debias_live(
+    members: dict[str, np.ndarray], hours: np.ndarray, hist: pd.DataFrame, day: date
+) -> tuple[dict[str, np.ndarray], pd.DataFrame]:
+    """Debiased members for ``day`` and the debiased member history (for the weights).
+    ``hist``: past hours with day, hour, actual and m_* (raw, as stored)."""
+    if not DEBIAS or hist.empty:
+        return members, hist
+    today = pd.DataFrame(members).assign(day=day, hour=hours, actual=np.nan)
+    both = debias_frame(pd.concat([hist, today], ignore_index=True))
+    new = both.iloc[len(hist) :]
+    return {k: new[k].to_numpy(float) for k in members}, both.iloc[: len(hist)]
+
+
 def _simplex_ls(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Least squares with weights >= 0 summing to 1 (small k: projected gradient)."""
     k = x.shape[1]

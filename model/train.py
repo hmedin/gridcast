@@ -58,7 +58,10 @@ BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 # hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v9"
+VERSION = "lgbm-v10"
+# v10 (2026-12-14): before re-weighting, the plain LightGBM member is shifted by minus
+# its mean error per Central hour over the 28 days through D-2 (model.aggregate.DEBIAS):
+# trees can't extrapolate load growth, so it ran ~700 MW low. Backtest -21 MW vs v9.
 # v8 (2026-12-13): load blend members re-weighted per Central hour by inverse squared
 # error over the last 28 days ending D-2 (model.aggregate); equal thirds until enough
 # member history exists. Members are stored as forecast rows m_plain/m_curves/m_hybrid.
@@ -253,7 +256,12 @@ def fit(train: pd.DataFrame, target: str):
     if target == "load" and FOURCP_DROP:
         rows = rows[~fourcp_mask(rows)]
     cols = feature_columns(target, list(rows.columns))
-    model = _fit_model(rows, target, cols)
+    growth = target == "load" and features.GROWTH_LEVEL and LOAD_HYBRID
+    if growth:  # plain member learns load over its trailing-year level
+        rows = rows[rows["lvl365"].notna()]
+        model = _fit_model(rows.assign(yn=rows["yn"] / rows["lvl365"]), target, cols)
+    else:
+        model = _fit_model(rows, target, cols)
     if target == "load" and LOAD_HYBRID and rows["cap"].isna().all():
         from model import load_hybrid
 
@@ -263,6 +271,7 @@ def fit(train: pd.DataFrame, target: str):
             )
 
         blend = fit_blend(rows, model)
+        blend.plain_level = growth
         if target not in BIAS_CORRECT:
             return blend, cols
         cut = rows["day"].max() - timedelta(days=BIAS_DAYS)

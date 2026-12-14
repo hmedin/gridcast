@@ -272,26 +272,31 @@ class LoadBlend:
     cols: list[str]
     t_range: tuple[float, float]
     curves: Curves | None = None  # replaces the plain half when set
+    plain_level: bool = False  # plain model learned load / lvl365 (features.GROWTH_LEVEL)
+
+    def _plain(self, df: pd.DataFrame) -> np.ndarray:
+        p = np.asarray(self.plain.predict(df[self.cols]), float)
+        return p * df["lvl365"].to_numpy(float) if self.plain_level else p
 
     def parts(self, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         if self.curves is not None:
             plain = self.curves.predict(df)
         else:
-            plain = self.plain.predict(df[self.cols])
+            plain = self._plain(df)
         hybrid = self.ridge.predict(design(df, self.t_range)) + self.residual.predict(df[self.cols])
         return plain, hybrid
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
         plain, hybrid = self.parts(df)
         if self.curves is not None and CURVES_THIRD:
-            return (self.plain.predict(df[self.cols]) + plain + hybrid) / 3.0
+            return (self._plain(df) + plain + hybrid) / 3.0
         return (1 - HYBRID_WEIGHT) * plain + HYBRID_WEIGHT * hybrid
 
     def members(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
         """Each model's own forecast (MW), before averaging: plain LightGBM, the
         per-hour curves (when on) and the ridge + residual hybrid."""
         plain, hybrid = self.parts(df)
-        out = {"plain": np.asarray(self.plain.predict(df[self.cols]), float), "hybrid": hybrid}
+        out = {"plain": self._plain(df), "hybrid": hybrid}
         if self.curves is not None:
             out["curves"] = plain
         return out
@@ -299,7 +304,7 @@ class LoadBlend:
     def shift(self, df: pd.DataFrame) -> np.ndarray:
         """How far the blend moves the plain model's forecast; the 80% range
         (quantile models trained like the plain model) is moved by the same amount."""
-        return self.predict(df) - self.plain.predict(df[self.cols])
+        return self.predict(df) - self._plain(df)
 
 
 def fit(rows: pd.DataFrame, cols: list[str], plain, fit_lgbm) -> LoadBlend:

@@ -92,9 +92,13 @@ def live_steps(res: pd.DataFrame, target: str, use_feedback: bool = False) -> pd
 
     if target != "load" or res.empty or not aggregate.member_cols(res):
         return res
-    if train.AGGREGATE:
-        res, _ = aggregate.apply_backtest(res, aggregate.LIVE_METHOD, window=aggregate.LIVE_WINDOW)
-        res = res.rename(columns={"blend": "equal_blend"})
+    if train.AGGREGATE:  # members stay raw (as stored live); debiased only for the blend
+        use = aggregate.debias_frame(res) if aggregate.DEBIAS else res
+        agg, _ = aggregate.apply_backtest(use, aggregate.LIVE_METHOD, window=aggregate.LIVE_WINDOW)
+        res = res.assign(equal_blend=res["gridcast"], gridcast=agg["gridcast"])
+        for c in ("p10", "p90"):
+            if c in agg:
+                res[c] = agg[c]
     if kalman.SHADOW:
         res["shadow_kalman"] = kalman.apply_backtest(res, kalman.Q)
     if use_feedback:
@@ -186,6 +190,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "LOAD_FEATS": sorted(train.LOAD_FEATS),
             "FEEDBACK": bool(getattr(args, "feedback", False)),
             "AGGREGATE": train.AGGREGATE,
+            "DEBIAS": list(__import__("model.aggregate").aggregate.DEBIAS),
             "KALMAN_SHADOW": __import__("model.kalman").kalman.SHADOW,
             "PEAK_WEIGHT": train.PEAK_WEIGHT,
             "RIDGE_ENTHALPY": __import__("model.load_hybrid").load_hybrid.ENTHALPY,
@@ -194,6 +199,7 @@ def run_record(args: argparse.Namespace, s: pd.DataFrame) -> dict:
             "FOURCP_DROP": train.FOURCP_DROP,
             "ALT_LINEAR": features.ALT_LINEAR,
             "CLEAN_HOLIDAY_LAGS": features.CLEAN_HOLIDAY_LAGS,
+            "GROWTH_LEVEL": features.GROWTH_LEVEL,
             "NBM_SOURCE": __import__("model.load_hybrid").load_hybrid.NBM_SOURCE,
             "NBM_WEIGHT": __import__("model.load_hybrid").load_hybrid.NBM_WEIGHT,
             "THIRD_NBM": __import__("model.load_hybrid").load_hybrid.THIRD_NBM,
@@ -274,6 +280,8 @@ def main() -> None:
     )
     p.add_argument("--nbm-weight", type=float, help="load: NBM share of linear-model temps")
     p.add_argument("--third-nbm", type=float, help="load: NBM station share as a 3rd source")
+    p.add_argument("--no-debias", action="store_true", help="load: no member debias (as v9)")
+    p.add_argument("--growth-level", action="store_true", help="load: plain on load/365d level")
     p.add_argument("--fourcp-drop", action="store_true", help="load: train without 4CP hours")
     p.add_argument(
         "--ridge-recency", action="store_true", help="load: lagged temperatures in ridge/curves"
@@ -386,6 +394,13 @@ def main() -> None:
 
         _lh.NBM_SOURCE = "grid"
         features.LINEAR_NBM_GRID = True
+    if a.growth_level:
+        features.GROWTH_LEVEL = True
+        model_data.LOAD_EXTRA_DAYS = features.GROWTH_DAYS + 5
+    if a.no_debias:
+        from model import aggregate as _ag
+
+        _ag.DEBIAS = ()
     if a.third_nbm is not None:
         load_hybrid.THIRD_NBM = a.third_nbm
     if a.nbm_weight is not None:

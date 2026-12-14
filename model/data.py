@@ -14,6 +14,7 @@ from pipeline.weather import HRRR_AVAILABLE_AFTER
 
 WEATHER_VARS = ("temp_c", "dewpoint_c", "wind_speed_80m", "wind_dir_80m", "ghi_wm2", "cloud_pct")
 WARMUP_DAYS = 40  # lags look back 7 days, solar/wind capacity 30 days
+LOAD_EXTRA_DAYS = 0  # extra hourly-load history (features.GROWTH_LEVEL needs ~370)
 
 
 @dataclass
@@ -69,7 +70,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
             engine,
             "SELECT interval_start, load_mw FROM ercot_load "
             "WHERE resolution_min = 60 AND interval_start >= :a AND interval_start < :b",
-            a=a,
+            a=a - timedelta(days=LOAD_EXTRA_DAYS),
             b=b,
         ),
         "interval_start",

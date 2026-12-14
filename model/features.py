@@ -237,6 +237,17 @@ def actual_series(h: History, target: str) -> pd.Series:
 # worse (3.18% vs 2.57% MAPE; docs/BACKTEST.md). Kept switchable.
 LOAD_LEVEL = False
 LEVEL_DAYS = 28
+# Growth level (backtest --growth-level): the plain LightGBM member learns load over
+# its trailing 365-day mean through D-2 and is scaled back, so it needn't extrapolate
+# load growth. A full year cancels the seasons, unlike LOAD_LEVEL's 28 days.
+GROWTH_LEVEL = False
+GROWTH_DAYS = 365
+
+
+def growth_level(load: pd.Series, day: date) -> float | None:
+    end = operating_day_hours(day - timedelta(days=1))[0]  # start of D-1 = end of D-2
+    w = load[(load.index >= end - timedelta(days=GROWTH_DAYS)) & (load.index < end)]
+    return float(w.mean()) if w.notna().sum() >= 24 * 300 else None
 
 
 def load_level(load: pd.Series, day: date) -> float | None:
@@ -558,6 +569,8 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
         if LOAD_LEVEL and lvl is None:
             return None
         f["cap"] = lvl if lvl is not None else np.nan
+        g = growth_level(h.load, day) if GROWTH_LEVEL else None
+        f["lvl365"] = g if g is not None else np.nan
     else:
         cap = capacity(h.renew[target]["hsl_mw"], day)
         if cap is None:

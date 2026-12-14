@@ -26,11 +26,14 @@ def _res(days: int = 50) -> pd.DataFrame:
 def test_live_steps_match_the_live_helpers_in_order():
     res = _res()
     out = backtest.live_steps(res, "load")
-    want, _ = aggregate.apply_backtest(res, aggregate.LIVE_METHOD, window=aggregate.LIVE_WINDOW)
+    want, _ = aggregate.apply_backtest(
+        aggregate.debias_frame(res), aggregate.LIVE_METHOD, window=aggregate.LIVE_WINDOW
+    )
+    assert np.allclose(out["m_plain"], res["m_plain"])  # members kept raw, as stored live
     assert np.allclose(out["gridcast"], want["gridcast"])
     assert np.allclose(out["equal_blend"], res["gridcast"])  # the equal thirds kept
     assert np.allclose(out["p90"] - out["gridcast"], 1000)  # the range moves with the blend
-    assert np.allclose(out["shadow_kalman"], kalman.apply_backtest(want, kalman.Q))
+    assert np.allclose(out["shadow_kalman"], kalman.apply_backtest(res, kalman.Q))
     late = out["day"] >= date(2026, 4, 10)  # once weights are learned, the bad member fades
     err = lambda c: (out.loc[late, c] - out.loc[late, "actual"]).abs().mean()  # noqa: E731
     assert err("gridcast") < err("equal_blend")

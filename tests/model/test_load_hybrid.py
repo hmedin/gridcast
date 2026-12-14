@@ -83,7 +83,7 @@ def test_fit_returns_the_blend_only_when_switched_on():
 
 
 def test_v5_uses_the_load_blend():
-    assert train.LOAD_HYBRID and train.VERSION >= "lgbm-v5"
+    assert train.LOAD_HYBRID and int(train.VERSION.removeprefix("lgbm-v")) >= 5
 
 
 def test_bias_correction_applies_to_the_load_blend():
@@ -171,7 +171,7 @@ def test_per_hour_curves_replace_the_plain_half_and_extrapolate():
 def test_v9_load_is_a_reweighted_three_way_blend():
     from model import load_hybrid
 
-    assert train.VERSION == "lgbm-v9" and train.AGGREGATE
+    assert train.VERSION == "lgbm-v10" and train.AGGREGATE
     assert load_hybrid.CURVES and load_hybrid.CURVES_THIRD
 
 
@@ -296,3 +296,23 @@ def test_third_nbm_takes_its_share_from_hrrr(monkeypatch):
     assert np.isclose(t[1], 31.0)  # NBM missing: its share falls back to HRRR
     monkeypatch.setattr(load_hybrid, "THIRD_NBM", 0.0)
     assert np.isclose(load_hybrid.blended_temp(df)[0], 31.0)  # v9-style two-way at 1/3
+
+
+def test_plain_level_scales_the_plain_member():
+    import numpy as np
+    import pandas as pd
+
+    from model import load_hybrid
+
+    class Const:
+        def __init__(self, v):
+            self.v = v
+
+        def predict(self, x):
+            return np.full(len(x), self.v)
+
+    df = pd.DataFrame({"a": [1.0, 2.0], "lvl365": [50_000.0, 52_000.0]})
+    b = load_hybrid.LoadBlend(Const(1.1), None, None, ["a"], (0.0, 1.0), None)
+    assert np.allclose(b._plain(df), 1.1)
+    b.plain_level = True
+    assert np.allclose(b._plain(df), [55_000.0, 57_200.0])
