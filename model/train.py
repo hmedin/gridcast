@@ -58,7 +58,7 @@ BALANCE_LOAD = ["dow", "weekend", "holiday", "t_w", "cdh", "hdh"]
 # hybrid (2026-12-13); v4: grid-balance features for
 # solar (2026-12-13); v3: ECMWF wind + regional wind
 # models (2026-12-13); v2: NBM for load
-VERSION = "lgbm-v8"
+VERSION = "lgbm-v9"
 # v8 (2026-12-13): load blend members re-weighted per Central hour by inverse squared
 # error over the last 28 days ending D-2 (model.aggregate); equal thirds until enough
 # member history exists. Members are stored as forecast rows m_plain/m_curves/m_hybrid.
@@ -137,6 +137,12 @@ LOAD_DROP: set[str] = set()  # of {"stations", "lags", "season", "weekend", "clo
 # Experiment (backtest --load-feats): extra engineered load inputs.
 LOAD_FEATS: set[str] = set()  # of {"holidays", "cold", "sun", "thermal", "zonecloud"}
 LOAD_FEAT_COLS = {
+    # backtest only (features.ALT_LINEAR = "ercot"): ERCOT's own zone temperatures
+    "ercot": ["ercot_t_w", "ercot_cdh", "ercot_hdh"]
+    + [
+        f"ercot_t_{z}"
+        for z in ("coast", "east", "far_west", "north", "north_c", "south_c", "southern", "west")
+    ],
     "holidays": ["xmas_period", "near_holiday", "spring_break"],
     "cold": ["ws_load", "chill"],
     "sun": ["ghi_load", "cc_load"],

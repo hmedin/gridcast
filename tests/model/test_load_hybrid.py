@@ -168,10 +168,10 @@ def test_per_hour_curves_replace_the_plain_half_and_extrapolate():
         load_hybrid.CURVES_THIRD = True
 
 
-def test_v8_load_is_a_reweighted_three_way_blend():
+def test_v9_load_is_a_reweighted_three_way_blend():
     from model import load_hybrid
 
-    assert train.VERSION == "lgbm-v8" and train.AGGREGATE
+    assert train.VERSION == "lgbm-v9" and train.AGGREGATE
     assert load_hybrid.CURVES and load_hybrid.CURVES_THIRD
 
 
@@ -253,8 +253,9 @@ def test_nbm_weight_mixes_temperature_and_falls_back_to_hrrr():
             "nbm_td_w": [22.0, np.nan],
         }
     )
-    saved = load_hybrid.NBM_WEIGHT
+    saved = load_hybrid.NBM_WEIGHT, load_hybrid.NBM_SOURCE
     try:
+        load_hybrid.NBM_SOURCE = "station"  # v8's NBM bulletins (v9 uses GFS MOS, "alt")
         assert np.allclose(load_hybrid.blended_temp(df), [32.0, 30.0])
         assert np.allclose(load_hybrid.blended_dew(df), [20.0, 20.0])  # v7: HRRR dewpoint
         load_hybrid.NBM_WEIGHT = 1.0
@@ -265,5 +266,16 @@ def test_nbm_weight_mixes_temperature_and_falls_back_to_hrrr():
         assert np.allclose(load_hybrid.blended_temp(g), [36.0, 36.0])
         assert np.allclose(load_hybrid.blended_dew(g), [24.0, 24.0])
     finally:
-        load_hybrid.NBM_WEIGHT = saved
-        load_hybrid.NBM_SOURCE = "station"
+        load_hybrid.NBM_WEIGHT, load_hybrid.NBM_SOURCE = saved
+
+
+def test_v9_linear_models_mix_hrrr_and_mos_50_50():
+    import numpy as np
+    import pandas as pd
+
+    from model import features, load_hybrid
+
+    assert features.ALT_LINEAR == "mos" and load_hybrid.NBM_SOURCE == "alt"
+    assert load_hybrid.NBM_WEIGHT == 0.5
+    df = pd.DataFrame({"t_w": [30.0, 30.0], "lin_alt_t_w": [34.0, np.nan], "td_w": [20.0, 20.0]})
+    assert np.allclose(load_hybrid.blended_temp(df), [32.0, 30.0])  # no MOS: HRRR alone

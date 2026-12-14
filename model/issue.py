@@ -127,6 +127,8 @@ def input_gaps(test: pd.DataFrame, target: str) -> list[str]:
     """Model inputs with no value in any hour of the day being issued. LightGBM
     still predicts (it treats them as missing), so this is recorded, not fatal."""
     cols = train.feature_columns(target, list(test.columns))
+    if target == "load" and features.ALT_LINEAR:  # linear models' second temperature
+        cols = [*cols, "lin_alt_t_w"]  # missing: they fall back to HRRR alone
     return [c for c in cols if c not in test or test[c].isna().all()]
 
 

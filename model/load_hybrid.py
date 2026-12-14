@@ -32,7 +32,8 @@ RIDGE_LAMBDA = 1.0
 NBM_WEIGHT = 0.5
 # Which NBM: "station" (3-hourly airport bulletins, interpolated; v7/v8) or "grid"
 # (hourly grid at the load points, lin_g_* columns from features.LINEAR_NBM_GRID)
-NBM_SOURCE = "station"
+NBM_SOURCE = "alt"  # v9: GFS MOS (features.ALT_LINEAR); v8 used "station" (NBM)
+_SRC = {"station": "nbm_t_w", "grid": "lin_g_t_w", "alt": "lin_alt_t_w"}  # alt: altweather
 
 
 def _blend(df: pd.DataFrame, hrrr: str, nbm: str) -> np.ndarray:
@@ -45,7 +46,7 @@ def _blend(df: pd.DataFrame, hrrr: str, nbm: str) -> np.ndarray:
 
 def blended_temp(df: pd.DataFrame) -> np.ndarray:
     """Load-weighted temperature: HRRR and NBM mixed by NBM_WEIGHT (HRRR if NBM missing)."""
-    return _blend(df, "t_w", "lin_g_t_w" if NBM_SOURCE == "grid" else "nbm_t_w")
+    return _blend(df, "t_w", _SRC.get(NBM_SOURCE, "nbm_t_w"))
 
 
 def blended_dew(df: pd.DataFrame) -> np.ndarray:
@@ -53,7 +54,7 @@ def blended_dew(df: pd.DataFrame) -> np.ndarray:
     (v7/v8 use HRRR's dewpoint alone)."""
     if NBM_WEIGHT == 0.5 and NBM_SOURCE == "station":
         return df["td_w"].to_numpy(float)
-    return _blend(df, "td_w", "lin_g_td_w" if NBM_SOURCE == "grid" else "nbm_td_w")
+    return _blend(df, "td_w", _SRC.get(NBM_SOURCE, "nbm_t_w").replace("_t_w", "_td_w"))
 
 
 def hinges(t: np.ndarray) -> np.ndarray:

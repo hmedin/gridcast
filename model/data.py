@@ -29,6 +29,7 @@ class History:
     nbm_grid: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source nbmgrid
     ecmwf: pd.DataFrame = field(default_factory=pd.DataFrame)  # like weather, source ECMWF_SOURCE
     wind10: pd.DataFrame = field(default_factory=pd.DataFrame)  # HRRR 10 m wind (pipeline.wind10)
+    mos: pd.DataFrame = field(default_factory=pd.DataFrame)  # GFS MOS rows (pipeline.mos)
 
 
 def _q(engine: Engine, sql: str, **params) -> pd.DataFrame:
@@ -95,6 +96,12 @@ def load_history(engine: Engine, start: date, end: date) -> History:
     if LOAD_WIND10:
         wind10 = _utc(archive.read(engine, "weather_wind10", a, b), "run_time", "valid_time")
     ecmwf = _extra(engine, ECMWF_SOURCE, a, b)
+    mos = archive.read(engine, "weather_forecast", a, b, "source = :source", source="gfsmos")
+    mos = _utc(
+        mos.reindex(columns=["run_time", "point", "valid_time", "temp_c", "dewpoint_c"]),
+        "run_time",
+        "valid_time",
+    )
     nbm = archive.read(engine, "weather_forecast", a, b, "source = :source", source="nbm")
     nbm = _utc(
         nbm.reindex(
@@ -157,6 +164,7 @@ def load_history(engine: Engine, start: date, end: date) -> History:
         nbm_grid=nbm_grid,
         ecmwf=ecmwf,
         wind10=wind10,
+        mos=mos,
     )
 
 
