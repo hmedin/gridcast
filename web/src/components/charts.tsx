@@ -5,7 +5,7 @@ import { useChartTheme, useIsMobile } from '../theme'
 
 /* ---------- legend ---------- */
 
-export type MarkKind = 'line' | 'dash' | 'area' | 'bar'
+export type MarkKind = 'line' | 'dash' | 'dot' | 'area' | 'bar'
 export interface LegendItem { name: string; color: string; kind: MarkKind }
 
 function Swatch({ color, kind }: { color: string; kind: MarkKind }) {
@@ -14,7 +14,7 @@ function Swatch({ color, kind }: { color: string; kind: MarkKind }) {
   return (
     <svg width="20" height="10" aria-hidden>
       <line x1="1" y1="5" x2="19" y2="5" stroke={color} strokeWidth="2.5" strokeLinecap="round"
-        strokeDasharray={kind === 'dash' ? '4 3' : undefined} />
+        strokeDasharray={kind === 'dash' ? '4 3' : kind === 'dot' ? '0.5 4' : undefined} />
     </svg>
   )
 }

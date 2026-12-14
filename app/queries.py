@@ -249,6 +249,44 @@ def fuel_mix_days(engine: Engine) -> list[date]:
     return df["day"].tolist()
 
 
+PRELIM_MIN_SAMPLES = 11  # of 12 five-minute readings: an hour counts once nearly complete
+
+
+def preliminary_hourly(five_min: pd.DataFrame) -> pd.Series:
+    """Hourly means of live 5-minute readings (columns interval_start, mw), indexed by
+    UTC hour start; hours with fewer than PRELIM_MIN_SAMPLES readings are left out."""
+    if five_min.empty:
+        return pd.Series(dtype=float)
+    t = pd.to_datetime(five_min["interval_start"], utc=True).dt.floor("h")
+    g = five_min["mw"].astype(float).groupby(t.to_numpy())
+    mean, n = g.mean(), g.count()
+    out = mean[n >= PRELIM_MIN_SAMPLES]
+    out.index = pd.DatetimeIndex(out.index, tz="UTC") if out.index.tz is None else out.index
+    return out
+
+
+def preliminary(engine: Engine, target: str, start, end) -> pd.Series:
+    """Preliminary hourly actuals from the live 5-minute data (system load, or solar /
+    wind from the fuel mix), for display until ERCOT's official hourly report posts.
+    Never used for grading."""
+    if target == "load":
+        sql = (
+            "SELECT interval_start, load_mw AS mw FROM ercot_load "
+            "WHERE resolution_min = 5 AND interval_start >= :a AND interval_start < :b"
+        )
+        df = _df(engine, sql, a=start, b=end)
+    else:
+        df = _df(
+            engine,
+            "SELECT interval_start, mw FROM ercot_fuel_mix "
+            "WHERE fuel = :f AND interval_start >= :a AND interval_start < :b",
+            f=target,
+            a=start,
+            b=end,
+        )
+    return preliminary_hourly(df)
+
+
 def forecast_range(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
     """Hourly actual, ERCOT day-ahead and our forecast for operating days
     [start_day, end_day], indexed by UTC hour start."""
@@ -258,6 +296,10 @@ def forecast_range(engine: Engine, target: str, start_day: date, end_day: date) 
     out = pd.DataFrame(index=hours)
     end = hours[-1] + pd.Timedelta(hours=1)
     out["actual"] = actuals(engine, target, hours[0], end)
+    # live 5-minute data, shown only for hours whose official actual hasn't posted
+    recent = max(hours[0], pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=3))
+    prelim = preliminary(engine, target, recent, end).reindex(out.index)
+    out["preliminary"] = prelim.where(out["actual"].isna())
     if target != "load":
         out["potential"] = actuals(engine, target, hours[0], end, "potential")
     e = ercot_day_ahead(engine, target, start_day, end_day)

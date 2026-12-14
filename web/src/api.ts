@@ -64,7 +64,7 @@ export interface Carbon {
 export interface ForecastRange {
   target: Target
   now: string
-  rows: { hour: string; actual: number | null; potential?: number | null; ercot: number | null; gridcast: number | null }[]
+  rows: { hour: string; actual: number | null; preliminary?: number | null; potential?: number | null; ercot: number | null; gridcast: number | null }[]
 }
 
 export interface HubPrice { code: string; name: string; price: number; change: number | null; at: string }

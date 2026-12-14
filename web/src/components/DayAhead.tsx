@@ -77,12 +77,13 @@ export function DayAhead() {
           <Toggle label="Grade against" options={['output', 'potential'] as const} value={basis} onChange={setBasis} format={(v) => BASIS_LABEL[v]} />
         )}
       </div>
-      <Loadable loading={fr.loading} error={fr.error} empty={!fr.data?.rows.some((r) => r.actual != null || r.ercot != null)} height={300}>
+      <Loadable loading={fr.loading} error={fr.error} empty={!fr.data?.rows.some((r) => r.actual != null || r.preliminary != null || r.ercot != null)} height={300}>
         {fr.data && (
           <TimeChart data={rows} x="hour" now={fr.data.now} height={300} format={(v) => fmtGW(v, 2)} yFormat={axisGW}
             marks={annotations({ ...fr.data, rows }, days)} csvName={`forecast-${target}-${days}d`}
             series={[
               { key: 'actual', name: target === 'load' ? 'Actual' : 'Delivered', color: t.ink, kind: 'line', width: 2 },
+              { key: 'preliminary', name: 'Preliminary (live 5-min)', color: t.ink, kind: 'dot', width: 2.5 },
               ...(target !== 'load'
                 ? [{ key: 'potential', name: 'Could have produced', color: t.ink2, kind: 'dash' as const, width: 1.5 }]
                 : []),

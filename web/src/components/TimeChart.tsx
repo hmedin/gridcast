@@ -23,14 +23,14 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 function swatchSvg(color: string, kind: MarkKind): string {
   if (kind === 'area' || kind === 'bar') return `<svg width="12" height="12"><rect width="12" height="12" rx="3" fill="${color}"/></svg>`
-  return `<svg width="20" height="10"><line x1="1" y1="5" x2="19" y2="5" stroke="${color}" stroke-width="2.5" stroke-linecap="round"${kind === 'dash' ? ' stroke-dasharray="4 3"' : ''}/></svg>`
+  return `<svg width="20" height="10"><line x1="1" y1="5" x2="19" y2="5" stroke="${color}" stroke-width="2.5" stroke-linecap="round"${kind === 'dash' ? ' stroke-dasharray="4 3"' : kind === 'dot' ? ' stroke-dasharray="0.5 4"' : ''}/></svg>`
 }
 
 export interface TimeSeries {
   key: string
   name: string
   color: string
-  kind: 'line' | 'dash' | 'step' | 'area'
+  kind: 'line' | 'dash' | 'dot' | 'step' | 'area'
   width?: number
 }
 
@@ -153,7 +153,7 @@ export function TimeChart(props: {
       step: s.kind === 'step' ? 'end' : false,
       stack: props.stacked ? 'a' : undefined,
       stackStrategy: 'samesign',
-      lineStyle: { color: s.color, width: props.stacked ? 0 : s.width ?? 2, type: s.kind === 'dash' ? [5, 4] : 'solid' },
+      lineStyle: { color: s.color, width: props.stacked ? 0 : s.width ?? 2, type: s.kind === 'dash' ? [5, 4] : s.kind === 'dot' ? [0.5, 5] : 'solid', cap: 'round' },
       itemStyle: { color: s.color, borderColor: t.panel, borderWidth: 2 },
       areaStyle: props.stacked ? { color: s.color, opacity: t.dark ? 0.72 : 0.8 } : undefined,
       emphasis: { disabled: true },
