@@ -397,3 +397,9 @@ Full-year 2026 load backtests vs v9 (mos50dbv8, MAE 1073.0, MAPE 1.829%); optimi
 | 4CP-expectation inputs (--load-feats 4cp) | +0.9 MW; Jun-Sep weekday 2-8 PM MAE 1390 -> 1341 | not clear over the year; retest summer 2027 |
 | 4CP + Kalman | -16.6 MW | no extra gain |
 | Multi-weather (MOS + Open-Meteo GFS/ICON/GEM/ECMWF/JMA, 2-day-old runs) 50/50 with HRRR | +37.0 MW; summer 6-9 PM bias -991 | worse; dropped (Open-Meteo previous-runs semantics not independently verified) |
+| Pool of the three weather setups' members (HRRR/NBM, MOS-only, v9), invmse28 | -4.2 MW (-15.8 to +7.5); Kalman on it -10.6 | too small for the extra server time |
+| Holiday-safe load lags (--clean-holiday-lags) | +7.1 MW; days whose lag is a holiday 1192 -> 1239 | worse |
+| Kalman on solar / wind forecasts (per hour, [1, gridcast]) | solar output -9, potential -30 MW; wind no change | not worth adding |
+
+Current solar and wind (2026, `--tag v9`): solar output 830 vs ERCOT 1,032, potential 1,206 vs 761;
+wind output 1,739 vs 1,776, potential 2,256 vs 1,540.
