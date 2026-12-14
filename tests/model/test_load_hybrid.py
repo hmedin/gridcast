@@ -347,24 +347,3 @@ def test_v12_linear_members_fit_robustly():
 
     assert train.VERSION == "lgbm-v12"
     assert load_hybrid.ROBUST_ITERS == 3 and load_hybrid.HUBER_K == 1.0
-
-
-def test_linear_recency_weights_follow_a_recent_shift(monkeypatch):
-    import numpy as np
-    import pandas as pd
-
-    from model import load_hybrid
-
-    days = pd.date_range("2026-01-01", periods=300).date
-    rows = pd.DataFrame({"day": days})
-    monkeypatch.setattr(load_hybrid, "LINEAR_HALF_LIFE", None)
-    assert load_hybrid.recency(rows) is None
-    monkeypatch.setattr(load_hybrid, "LINEAR_HALF_LIFE", 30.0)
-    w = load_hybrid.recency(rows)
-    assert np.isclose(w.mean(), 1.0) and np.isclose(w[-1] / w[-31], 2.0)
-    monkeypatch.setattr(load_hybrid, "ROBUST_ITERS", 0)
-    y = np.where(np.arange(300) >= 270, 60_000.0, 50_000.0)  # level shift in the last month
-    x = np.ones((300, 1))
-    equal = load_hybrid.fit_ridge(x, y).predict(np.ones((1, 1)))[0]
-    recent = load_hybrid.fit_ridge(x, y, w0=w).predict(np.ones((1, 1)))[0]
-    assert equal < 51_500 < recent

@@ -565,97 +565,6 @@ def thermal_features(
     return out
 
 
-# Experiment (backtest --obs-correct): remove each city's recent forecast bias, measured
-# against its airport's observations (pipeline.asos). For day D, the bias per Central
-# hour is the mean (forecast - observed) over days D-29..D-2, each past day using the
-# run its own forecast used. Observations end with day D-2, so nothing from D-1 or D
-# is used. "" off; "hrrr" the HRRR load points (every load weather feature is built
-# from them); "both" also the MOS temperature/dewpoint of the linear models.
-OBS_CORRECT = ""
-OBS_WINDOW = 28  # days
-OBS_MIN_DAYS = 14  # fewer days with an observation for an hour/point: no correction
-OBS_VARS: tuple[str, ...] = ("temp_c",)  # + "dewpoint_c" with --obs-dew
-
-
-def _ct_hour(idx: pd.DatetimeIndex) -> np.ndarray:
-    return np.asarray(idx.tz_convert(CT).hour)
-
-
-def obs_hourly(h: History) -> pd.DataFrame:
-    """Airport observations by UTC hour, columns (variable, load point): the report
-    nearest each hour (normally the routine :5x report)."""
-    if "obs_hourly" in h.cache:
-        return h.cache["obs_hourly"]
-    from pipeline.mos import POINT_OF
-
-    o = h.obs
-    out = pd.DataFrame()
-    if o is not None and not o.empty:
-        o = o[o["station"].isin(POINT_OF)].copy()
-        o["hour"] = o["obs_time"].dt.round("h")
-        o["off"] = (o["obs_time"] - o["hour"]).abs()
-        o = o.sort_values("off").drop_duplicates(["station", "hour"])
-        o["point"] = o["station"].map(POINT_OF)
-        out = o.pivot_table(index="hour", columns="point", values=["temp_c", "dewpoint_c"])
-    h.cache["obs_hourly"] = out
-    return out
-
-
-def _day_errors(h: History, day: date, kind: str) -> pd.DataFrame | None:
-    """Forecast minus observed for one past day, indexed by Central hour: columns
-    (variable, point) for "hrrr", the weighted MOS columns for "mos"."""
-    memo = h.cache.setdefault(f"obs_err_{kind}", {})
-    if day in memo:
-        return memo[day]
-    ob, out = obs_hourly(h), None
-    if not ob.empty:
-        hours = operating_day_hours(day)
-        obd = ob.reindex(hours)
-        if kind == "hrrr":
-            picked = weather_for_day(h.weather, day)
-            if picked is not None:
-                cols = [c for c in ob.columns if c in picked[1].columns]
-                out = picked[1][cols] - obd[cols]
-        elif not h.mos.empty:
-            from model import altweather
-
-            m = altweather.mos_frame(h.mos, day, hours)
-            seen = pd.DataFrame(
-                {
-                    "lin_alt_t_w": weighted_load_temp(obd, "temp_c"),
-                    "lin_alt_td_w": weighted_load_temp(obd, "dewpoint_c"),
-                }
-            )
-            out = m[["lin_alt_t_w", "lin_alt_td_w"]].astype(float) - seen
-        if out is not None:
-            out.index = _ct_hour(hours)
-    memo[day] = out
-    return out
-
-
-def obs_bias(h: History, day: date, kind: str) -> pd.DataFrame | None:
-    """Mean forecast error per Central hour (0-23) over days D-29..D-2; 0 where an
-    hour/point has fewer than OBS_MIN_DAYS observed days."""
-    errs = [
-        e
-        for k in range(2, OBS_WINDOW + 2)
-        if (e := _day_errors(h, day - timedelta(days=k), kind)) is not None
-    ]
-    if not errs:
-        return None
-    g = pd.concat(errs).groupby(level=0)
-    return g.mean().where(g.count() >= OBS_MIN_DAYS, 0.0).reindex(range(24)).fillna(0.0)
-
-
-def correct_points(wx: pd.DataFrame, bias: pd.DataFrame) -> pd.DataFrame:
-    """Subtract the per-hour bias from the OBS_VARS of each point that has one."""
-    wx, hrs = wx.copy(), _ct_hour(wx.index)
-    for c in bias.columns:
-        if c[0] in OBS_VARS and c in wx.columns:
-            wx[c] = wx[c].to_numpy(float) - bias[c].reindex(hrs).to_numpy(float)
-    return wx
-
-
 def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
     """One row per hour of ``day``: features, the actual (``y``, NaN if not yet known),
     and ``cap`` for solar/wind. None if the day's weather run isn't stored."""
@@ -664,8 +573,6 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
         return None
     run, wx = picked
     hours = operating_day_hours(day)
-    if OBS_CORRECT and target == "load" and (b := obs_bias(h, day, "hrrr")) is not None:
-        wx = correct_points(wx, b)
     weights = {t: plant_weights(h.plants, t, day) for t in ("wind", "solar")}
     if target == "wind" and USE_WIND_REGIONS and not h.plants.empty:
         reg = wind_region_of(h.plants["lat"], h.plants["lon"])
@@ -693,11 +600,6 @@ def day_frame(h: History, target: str, day: date) -> pd.DataFrame | None:
 
         if ALT_LINEAR == "mos":
             f = pd.concat([f, altweather.mos_frame(h.mos, day, hours)], axis=1)
-            if OBS_CORRECT == "both" and (b := obs_bias(h, day, "mos")) is not None:
-                hrs = _ct_hour(hours)
-                for col, var in (("lin_alt_t_w", "temp_c"), ("lin_alt_td_w", "dewpoint_c")):
-                    if var in OBS_VARS:
-                        f[col] = f[col].to_numpy(float) - b[col].reindex(hrs).to_numpy(float)
         elif ALT_LINEAR == "multi":  # backtest only: MOS + Open-Meteo models (cache)
             alt = altweather.multi_frame(h.mos, altweather.om_table(), day, hours)
             f = pd.concat([f, alt], axis=1)

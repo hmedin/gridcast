@@ -91,8 +91,6 @@ HYBRID_WEIGHT = 0.5
 CURVES = True  # v7
 CURVES_THIRD = True  # v7: plain, curves and hybrid averaged equally
 LAG_COLS = ["y_lag48", "y_lag168", "cdh_lag168", "hdh_lag168"]
-# Experiment (backtest --gam): a penalized-spline GAM as a 4th member (model.gam).
-GAM = False
 # Experiment (backtest --ridge-enthalpy): moist-air enthalpy terms in the two linear
 # models, which (unlike the trees) can't combine temperature and dewpoint themselves.
 ENTHALPY = False
@@ -209,14 +207,10 @@ def fit_curves(rows: pd.DataFrame, t_range: tuple[float, float]) -> Curves:
         mean = np.nan_to_num(np.nanmean(np.where(np.isfinite(x), x, np.nan), axis=0))
     x = np.where(np.isfinite(x), x, mean)
     hour = rows["hour"].to_numpy(int)
-    w = recency(rows)
-    w = np.ones(len(rows)) if w is None else w
     by_hour = {
-        h: fit_ridge(x[hour == h], y[hour == h], w0=w[hour == h])
-        for h in range(24)
-        if (hour == h).sum() > 60
+        h: fit_ridge(x[hour == h], y[hour == h]) for h in range(24) if (hour == h).sum() > 60
     }
-    return Curves(by_hour, fit_ridge(x, y, w0=w), t_range)
+    return Curves(by_hour, fit_ridge(x, y), t_range)
 
 
 def design(df: pd.DataFrame, t_range: tuple[float, float]) -> np.ndarray:
@@ -261,20 +255,6 @@ class Ridge:
 # hours whose residual exceeds HUBER_K robust standard deviations get weight k*s/|r|.
 # Days the weather can't explain (e.g. 2026-01-25..28, demand far below what the
 # cold implied) otherwise drag least squares' cold response down for weeks. 0 = off.
-# Experiment (backtest --linear-half-life D): recency weights for the two linear
-# members (a training day's weight halves every D days of age; None = equal).
-LINEAR_HALF_LIFE: float | None = None
-
-
-def recency(rows: pd.DataFrame) -> np.ndarray | None:
-    """Weights by age relative to the newest training day, mean 1 (None if off)."""
-    if LINEAR_HALF_LIFE is None or rows.empty:
-        return None
-    day = pd.to_datetime(rows["day"])
-    w = 0.5 ** ((day.max() - day).dt.days.to_numpy() / LINEAR_HALF_LIFE)
-    return w / w.mean()
-
-
 ROBUST_ITERS = 3  # lgbm-v12 (2026-12-14): K=1.0, -16.8 MW vs v11 (docs/BACKTEST.md)
 HUBER_K = 1.0
 
@@ -316,7 +296,6 @@ class LoadBlend:
     t_range: tuple[float, float]
     curves: Curves | None = None  # replaces the plain half when set
     plain_level: bool = False  # plain model learned load / lvl365 (features.GROWTH_LEVEL)
-    gam: object | None = None  # 4th member (GAM experiment, model.gam)
 
     def _plain(self, df: pd.DataFrame) -> np.ndarray:
         p = np.asarray(self.plain.predict(df[self.cols]), float)
@@ -333,8 +312,6 @@ class LoadBlend:
     def predict(self, df: pd.DataFrame) -> np.ndarray:
         plain, hybrid = self.parts(df)
         if self.curves is not None and CURVES_THIRD:
-            if self.gam is not None:
-                return (self._plain(df) + plain + hybrid + self.gam.predict(df)) / 4.0
             return (self._plain(df) + plain + hybrid) / 3.0
         return (1 - HYBRID_WEIGHT) * plain + HYBRID_WEIGHT * hybrid
 
@@ -345,8 +322,6 @@ class LoadBlend:
         out = {"plain": self._plain(df), "hybrid": hybrid}
         if self.curves is not None:
             out["curves"] = plain
-        if self.gam is not None:
-            out["gam"] = self.gam.predict(df)
         return out
 
     def shift(self, df: pd.DataFrame) -> np.ndarray:
@@ -361,13 +336,8 @@ def fit(rows: pd.DataFrame, cols: list[str], plain, fit_lgbm) -> LoadBlend:
     t = blended_temp(rows)
     t_range = (float(np.nanmin(t)), float(np.nanmax(t)))
     y = rows["yn"].to_numpy(float)
-    ridge = fit_ridge(design(rows, t_range), y, w0=recency(rows))
+    ridge = fit_ridge(design(rows, t_range), y)
     base = ridge.predict(design(rows, t_range))
     residual = fit_lgbm(rows, cols, base)
     curves = fit_curves(rows, t_range) if CURVES else None
-    gam = None
-    if GAM:
-        from model import gam as gam_model
-
-        gam = gam_model.fit(rows)
-    return LoadBlend(plain, ridge, residual, cols, t_range, curves, gam=gam)
+    return LoadBlend(plain, ridge, residual, cols, t_range, curves)

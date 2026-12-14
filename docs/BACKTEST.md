@@ -541,3 +541,20 @@ shape (1.02 vs 1.10). Our daily misses are more persistent (autocorrelation lag 
 Next: large flexible loads (ERCOT Load Resources, 60-day SCED disclosure,
 `pipeline.load_resources`; hourly totals in the archive bucket). On 2026-09-15 488
 resources used ~4.8 GW and cut to ~3.0 GW from 3 to 6 PM.
+
+## Removed experiments (2026-12-14)
+
+Deleted after losing their backtests; the code is in git history at commit `dde4af7`
+(restore with `git show dde4af7:<path>`): the GAM member (`model/gam.py`, `--gam`), the
+airport-observation bias correction (`--obs-correct`, `--obs-dew`), linear recency
+weights (`--linear-half-life`) and the curves' lag variants (`--curve-lags`). The plain
+v12 backtest reproduces to 1e-7 MW afterwards. Airport observations are still fetched
+and stored (diagnostics); the model no longer loads them.
+
+## Large flexible loads (diagnostic, 2026-12-14)
+
+ERCOT Load Resources, 2025-10 to 2026-10-14 (`pipeline.load_resources`, 2026-08-21 missing):
+mean use 4.9 GW (5.7 GW Oct-Nov 2025), hour-to-hour surprise vs the last week ~0.4 GW.
+Surprises line up with our errors and ERCOT's equally (corr 0.15 vs 0.15); knowing
+them exactly would cut v12's MAE only 1,067 -> 1,054 MW. Not the missing information.
+Nov-Dec 2026 is published mid-January (60-day lag): recheck then.
