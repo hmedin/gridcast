@@ -45,6 +45,7 @@ export function LiveRecord() {
                 yFormat={(v) => (pct ? `${v}` : `${v}`)} xFormat={short} tipTitle={tip}
                 colorOf={(r) => (Number((r as LiveRecordRow).diff) <= 0 ? t.gridcast : t.ercot)} />
             )}
+            <div className="table-wrap">
             <table className="record-table">
               <thead><tr><th>Day</th><th>Model</th><th>gridcast</th><th>ERCOT</th><th>Status</th></tr></thead>
               <tbody>
@@ -59,6 +60,7 @@ export function LiveRecord() {
                 ))}
               </tbody>
             </table>
+            </div>
           </>
         )}
       </Loadable>

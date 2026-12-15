@@ -547,3 +547,7 @@ th:first-child, td:first-child { text-align: left; }
    never widen its column or the page. */
 .split > *, .row > *, .panel { min-width: 0; }
 .heat-grid, .risk-strip { max-width: 100%; }
+@media (max-width: 720px) {
+  .record-table { font-size: 12px; }
+  .record-table th, .record-table td { padding: 4px 5px; }
+}
