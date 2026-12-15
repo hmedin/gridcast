@@ -48,6 +48,29 @@ function annotations(data: FR, days: number): { x: string; y: number; label: str
   return marks
 }
 
+const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric' })
+const lockFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', hour: 'numeric', minute: '2-digit' })
+
+/** Which model locked each of the last two forecast days in view, and when. */
+function LockedBy({ rows }: { rows: FR['rows'] }) {
+  const byDay = new Map<string, { version: string; issued: string }>()
+  for (const r of rows) {
+    if (r.gridcast_version && r.gridcast_issued) {
+      byDay.set(dayFmt.format(new Date(r.hour)), { version: r.gridcast_version, issued: r.gridcast_issued })
+    }
+  }
+  const last = [...byDay.entries()].slice(-2)
+  if (!last.length) return null
+  return (
+    <p className="chart-note">
+      gridcast forecasts:{' '}
+      {last.map(([day, v], i) => (
+        <span key={day}>{i > 0 && ' · '}{day}: {v.version}, locked {lockFmt.format(new Date(v.issued))} CT</span>
+      ))}
+    </p>
+  )
+}
+
 export function DayAhead() {
   const t = useChartTheme()
   const [target, setTarget] = useUrlState<Target>('target', 'load', TARGETS)
@@ -91,10 +114,11 @@ export function DayAhead() {
                 ? [{ key: 'earlier', name: `Actual, ${compare === 'day' ? 'day' : 'week'} before`, color: t.bar, kind: 'dash' as const, width: 1.5 }]
                 : []),
               { key: 'ercot', name: 'ERCOT day-ahead', color: t.ercot, kind: 'dash', width: 2 },
-              { key: 'gridcast', name: 'gridcast', color: t.gridcast, kind: 'line', width: 2.5 },
+              { key: 'gridcast', name: 'gridcast', color: t.gridcast, kind: 'line', width: 2.5, tag: 'gridcast_version' },
             ]} />
         )}
       </Loadable>
+      {fr.data && <LockedBy rows={rows} />}
       <h3 className="sub">Daily error, last 90 days</h3>
       <Loadable loading={err.loading} error={err.error} empty={!err.data?.rows.length} height={190}>
         {err.data && (

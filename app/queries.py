@@ -103,7 +103,7 @@ def ercot_day_ahead(engine: Engine, target: str, start_day: date, end_day: date)
 def our_forecast(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
     df = _df(
         engine,
-        "SELECT operating_day, interval_start, forecast_mw, issued_at FROM forecast "
+        "SELECT operating_day, interval_start, forecast_mw, issued_at, model_version FROM forecast "
         "WHERE target = :t AND model = 'gridcast' "
         "AND operating_day >= :a AND operating_day <= :b",
         t=target,
@@ -306,6 +306,10 @@ def forecast_range(engine: Engine, target: str, start_day: date, end_day: date) 
     out["ercot"] = e.set_index("interval_start")["forecast_mw"] if len(e) else None
     o = our_forecast(engine, target, start_day, end_day)
     out["gridcast"] = o.set_index("interval_start")["forecast_mw"] if len(o) else None
+    # which model locked each hour, and when (the record mixes versions over time)
+    oi = o.set_index("interval_start")
+    out["gridcast_version"] = oi["model_version"] if len(o) else None
+    out["gridcast_issued"] = pd.to_datetime(oi["issued_at"], utc=True) if len(o) else None
     return out
 
 

@@ -32,6 +32,8 @@ export interface TimeSeries {
   color: string
   kind: 'line' | 'dash' | 'dot' | 'step' | 'area'
   width?: number
+  /** row field shown in brackets after the name in the tooltip (e.g. a model version) */
+  tag?: string
 }
 
 function downloadCsv(rows: { __x: number }[], series: { key: string; name: string }[], name: string) {
@@ -177,7 +179,7 @@ export function TimeChart(props: {
       },
     } as never)
     series.push({ id: '__guide', name: '', type: 'line', data: [], silent: true, markLine: { symbol: 'none', silent: true, animation: false, data: [] } } as never)
-    const kinds = Object.fromEntries(visible.map((s) => [s.name, { key: s.key, color: s.color, kind: kindOf(s) }]))
+    const kinds = Object.fromEntries(visible.map((s) => [s.name, { key: s.key, color: s.color, kind: kindOf(s), tag: s.tag }]))
     return {
       animation: false,
       textStyle: { fontFamily: font },
@@ -204,13 +206,15 @@ export function TimeChart(props: {
         trigger: 'axis',
         backgroundColor: 'transparent', borderWidth: 0, padding: 0, extraCssText: 'box-shadow:none',
         axisPointer: { type: 'line', lineStyle: { color: t.axis } },
-        formatter: (ps: { seriesName: string; value: [number, number | null] }[]) => {
+        formatter: (ps: { seriesName: string; dataIndex: number; value: [number, number | null] }[]) => {
           const list = (Array.isArray(ps) ? ps : [ps]).filter((p) => p.value?.[1] != null && kinds[p.seriesName])
           if (!list.length) return ''
           const head = `<div class="title">${esc(fullFmt.format(list[0].value[0]))}</div>`
           const body = [...list].reverse().map((p) => {
             const k = kinds[p.seriesName]
-            return `<div class="row"><span class="key">${swatchSvg(k.color, k.kind)}${esc(p.seriesName)}</span><span class="val">${esc(props.format(Number(p.value[1]), k.key))}</span></div>`
+            const tag = k.tag ? get(rows[p.dataIndex], k.tag) : null
+            const name = tag != null ? `${p.seriesName} (${tag})` : p.seriesName
+            return `<div class="row"><span class="key">${swatchSvg(k.color, k.kind)}${esc(name)}</span><span class="val">${esc(props.format(Number(p.value[1]), k.key))}</span></div>`
           }).join('')
           return `<div class="tt">${head}${body}</div>`
         },
