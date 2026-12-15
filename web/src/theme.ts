@@ -21,9 +21,10 @@ export interface ChartTheme {
   divPos: string
 }
 
-// Stacking order bottom -> top; adjacent pairs validated for colour-blind separation
-// in both modes (coal, nuclear, gas, other, wind, solar, storage).
-export const FUELS = ['coal_and_lignite', 'nuclear', 'natural_gas', 'other', 'wind', 'solar', 'power_storage'] as const
+// Stacking order bottom -> top; adjacent coloured pairs validated for colour-blind
+// separation in both modes (coal, nuclear, wind, gas, solar, storage). Gas and wind
+// avoid ERCOT's orange and gridcast's aqua; "other + hydro" (~0.1 GW) is neutral grey.
+export const FUELS = ['coal_and_lignite', 'nuclear', 'wind', 'natural_gas', 'solar', 'power_storage', 'other'] as const
 export const FUEL_LABEL: Record<string, string> = {
   coal_and_lignite: 'Coal',
   nuclear: 'Nuclear',
@@ -50,9 +51,9 @@ export const LIGHT: ChartTheme = {
   fuel: {
     coal_and_lignite: '#ec4647',
     nuclear: '#6a4ce2',
-    natural_gas: '#f47230',
-    other: '#257de0',
-    wind: '#00b894',
+    natural_gas: '#257de0',
+    other: '#9aa0a6',
+    wind: '#008a17',
     solar: '#f2a600',
     power_storage: '#ee7fac',
   },
@@ -76,9 +77,9 @@ export const DARK: ChartTheme = {
   fuel: {
     coal_and_lignite: '#eb6263',
     nuclear: '#9887ef',
-    natural_gas: '#e76624',
-    other: '#338ced',
-    wind: '#00a888',
+    natural_gas: '#338ced',
+    other: '#6b7280',
+    wind: '#0aac23',
     solar: '#d28e05',
     power_storage: '#e24d8b',
   },

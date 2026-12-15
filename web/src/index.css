@@ -344,9 +344,10 @@ th:first-child, td:first-child { text-align: left; }
   .panel { padding: 16px 14px 14px; border-radius: 12px; }
   .kpi .v { font-size: 19px; }
   .score-v { font-size: 22px; }
-  .heat-grid { grid-template-columns: 38px repeat(24, minmax(0, 1fr)); gap: 1px; }
-  .heat-cell { height: 10px; }
-  .heat-row { line-height: 10px; font-size: 9.5px; }
+  /* phones: 24 px tap targets; the grid scrolls sideways instead of shrinking */
+  .heat-grid { grid-template-columns: 38px repeat(24, 24px); gap: 2px; overflow-x: auto; padding-bottom: 4px; }
+  .heat-cell { height: 18px; }
+  .heat-row { line-height: 18px; font-size: 9.5px; }
   .heat-readout { margin-left: 0; width: 100%; }
   .foot { grid-template-columns: 1fr; }
   .field { width: 100%; }
@@ -392,10 +393,10 @@ th:first-child, td:first-child { text-align: left; }
 .risk-facts dd { margin: 0; text-align: right; font-weight: 600; }
 .risk-hist { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 10px; }
 @media (max-width: 720px) {
-  .risk-strip { gap: 2px; }
-  .risk-cell { height: 28px; }
-  .risk-hour { top: 31px; font-size: 9.5px; }
-  .risk-legend { margin-top: 22px; }
+  .risk-strip { grid-template-columns: repeat(24, 24px); gap: 3px; overflow-x: auto; padding-bottom: 22px; }
+  .risk-cell { height: 30px; }
+  .risk-hour { top: 33px; font-size: 9.5px; }
+  .risk-legend { margin-top: 4px; }
 }
 
 /* ---------- Texas map ---------- */
