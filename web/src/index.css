@@ -317,7 +317,7 @@ th:first-child, td:first-child { text-align: left; }
 @container (max-width: 640px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpis.hubs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .subpanel-grid, .split { grid-template-columns: 1fr; gap: 16px; }
+  .subpanel-grid, .split { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .scores { grid-template-columns: 1fr; }
 }
 @container (max-width: 420px) {
@@ -333,7 +333,7 @@ th:first-child, td:first-child { text-align: left; }
 
 /* ---------- screen sizes ---------- */
 @media (max-width: 1080px) {
-  .row, .hero-row { grid-template-columns: 1fr; }
+  .row, .hero-row { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   .topbar-inner { padding: 0 12px; gap: 12px; }
@@ -542,3 +542,8 @@ th:first-child, td:first-child { text-align: left; }
   color: var(--bad, #c0392b);
   font-weight: 600;
 }
+
+/* A wide child (the phone heatmap, the hour strip) scrolls inside its own box; it must
+   never widen its column or the page. */
+.split > *, .row > *, .panel { min-width: 0; }
+.heat-grid, .risk-strip { max-width: 100%; }
