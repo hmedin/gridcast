@@ -1,6 +1,6 @@
 import { useUrlState } from '../urlState'
-import { BASIS_LABEL, TARGETS, TARGET_LABEL, qs, useApi, type Basis, type DailyError, type ForecastRange, type Target } from '../api'
-import { axisGW, axisMW, fmtGW, fmtMW, fmtPct } from '../format'
+import { TARGETS, TARGET_LABEL, qs, useApi, type ForecastRange, type Target } from '../api'
+import { axisGW, fmtGW } from '../format'
 import type { ForecastRange as FR } from '../api'
 import { useChartTheme } from '../theme'
 import { TimeChart } from './TimeChart'
@@ -26,26 +26,14 @@ function withEarlier(data: FR, days: number, back: number): FR['rows'] {
     .map((r) => ({ ...r, earlier: byT.get(Date.parse(r.hour) - back * 24 * 3.6e6) ?? null }))
 }
 
-const hourFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', weekday: 'short' })
 
-/** Mark the highest actual hour and ERCOT's biggest miss in view (skipped on 30 days:
- * too many hours for two dots to mean much). */
+/** Mark the highest actual hour in view (skipped on 30 days: too many hours for a dot
+ * to mean much). Misses are compared in the panels below, for both forecasters. */
 function annotations(data: FR, days: number): { x: string; y: number; label: string }[] {
   if (days > 7) return []
-  const marks: { x: string; y: number; label: string }[] = []
   let peak: FR['rows'][number] | null = null
-  let miss: FR['rows'][number] | null = null
-  for (const r of data.rows) {
-    if (r.actual == null) continue
-    if (!peak || r.actual > (peak.actual as number)) peak = r
-    if (r.ercot != null && (!miss || Math.abs(r.ercot - r.actual) > Math.abs((miss.ercot as number) - (miss.actual as number)))) miss = r
-  }
-  if (peak && peak.actual != null) marks.push({ x: peak.hour, y: peak.actual, label: `Peak ${fmtGW(peak.actual)}` })
-  if (miss && miss.actual != null && miss.ercot != null && miss.hour !== peak?.hour) {
-    const d = miss.ercot - miss.actual
-    marks.push({ x: miss.hour, y: miss.actual, label: `ERCOT ${d > 0 ? '+' : '−'}${fmtGW(Math.abs(d))} · ${hourFmt.format(new Date(miss.hour))}` })
-  }
-  return marks
+  for (const r of data.rows) if (r.actual != null && (!peak || r.actual > (peak.actual as number))) peak = r
+  return peak && peak.actual != null ? [{ x: peak.hour, y: peak.actual, label: `Peak ${fmtGW(peak.actual)}` }] : []
 }
 
 const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric' })
@@ -75,15 +63,11 @@ export function DayAhead() {
   const t = useChartTheme()
   const [target, setTarget] = useUrlState<Target>('target', 'load', TARGETS)
   const [days, setDays] = useUrlState<(typeof RANGES)[number]>('range', 7, RANGES)
-  const [basisPick, setBasis] = useUrlState<Basis>('basis', 'output', ['output', 'potential'] as const)
-  const basis: Basis = target === 'load' ? 'output' : basisPick
   const [comparePick, setCompare] = useUrlState<Compare>('compare', 'none', COMPARE)
   const compare: Compare = days > 7 ? 'none' : comparePick
   const back = COMPARE_DAYS[compare]
   const fr = useApi<ForecastRange>(`/api/forecast-range?${qs({ target, days: days + back })}`)
   const rows = fr.data ? withEarlier(fr.data, days, back) : []
-  const err = useApi<DailyError>(`/api/daily-error?${qs({ target, days: 90, basis })}`)
-  const pct = target === 'load'
   return (
     <Panel id="forecast" title="Day-ahead forecast vs what happened" desc="Hour by hour, for the target you pick."
       info={<>
@@ -95,9 +79,6 @@ export function DayAhead() {
         <Toggle label="Range" options={RANGES} value={days} onChange={setDays} format={(v) => RANGE_LABEL[v]} />
         {days <= 7 && (
           <Toggle label="Compare with" options={COMPARE} value={compare} onChange={setCompare} format={(v) => COMPARE_LABEL[v]} />
-        )}
-        {target !== 'load' && (
-          <Toggle label="Grade against" options={['output', 'potential'] as const} value={basis} onChange={setBasis} format={(v) => BASIS_LABEL[v]} />
         )}
       </div>
       <Loadable loading={fr.loading} error={fr.error} empty={!fr.data?.rows.some((r) => r.actual != null || r.preliminary != null || r.ercot != null)} height={300}>
@@ -119,18 +100,6 @@ export function DayAhead() {
         )}
       </Loadable>
       {fr.data && <LockedBy rows={rows} />}
-      <h3 className="sub">Daily error, last 90 days</h3>
-      <Loadable loading={err.loading} error={err.error} empty={!err.data?.rows.length} height={190}>
-        {err.data && (
-          <TimeChart data={err.data.rows.map((r) => ({ ...r, day: `${r.day}T12:00:00-06:00` }))} x="day" height={190}
-            format={(v) => (pct ? fmtPct(v) : fmtMW(v))} yFormat={(v) => (pct ? `${v}%` : axisMW(v))}
-            yDomain={[0, 'auto']}
-            series={[
-              { key: 'ercot', name: `ERCOT ${pct ? 'MAPE' : 'MAE'}`, color: t.ercot, kind: 'line' },
-              { key: 'gridcast', name: `gridcast ${pct ? 'MAPE' : 'MAE'}`, color: t.gridcast, kind: 'line' },
-            ]} />
-        )}
-      </Loadable>
     </Panel>
   )
 }

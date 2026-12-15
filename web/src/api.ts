@@ -186,3 +186,29 @@ export interface TexasMap {
   weather_run: string | null
   hubs: { code: string; name: string; price: number | null; change: number | null; lat: number; lon: number }[]
 }
+
+export interface LiveRecordRow {
+  day: string
+  version: string | null
+  status: 'graded' | 'pending' | 'missed'
+  gridcast: number | null
+  ercot: number | null
+  baseline: number | null
+  diff: number | null
+}
+export interface LiveRecord {
+  target: Target
+  unit: string
+  first_day: string | null
+  rows: LiveRecordRow[]
+  ahead: number
+  graded: number
+}
+
+export interface MissesByHour {
+  target: Target
+  days: number
+  hours: number
+  rows: { hour: number; gridcast_mae: number; ercot_mae: number; gridcast_bias: number; ercot_bias: number }[]
+  summary: { gridcast_mae: number; ercot_mae: number; gridcast_bias: number; ercot_bias: number } | null
+}

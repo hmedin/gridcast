@@ -360,3 +360,56 @@ def test_texas_map_assigns_plants_to_points_and_converts_units():
         7.2
     ]
     assert out["labels"] == ["12 AM"] and out["hubs"][0]["lat"] == 29.76
+
+
+def test_live_record_marks_graded_pending_and_missed_days():
+    from datetime import date
+
+    import pandas as pd
+
+    from api import service
+
+    locked = pd.DataFrame(
+        {
+            "operating_day": [date(2026, 12, 14), date(2026, 12, 15), date(2026, 12, 17)],
+            "model_version": ["lgbm-v3", "lgbm-v12", "lgbm-v12"],
+            "issued_at": pd.Timestamp("2026-12-13 15:40", tz="UTC"),
+        }
+    )
+    graded = pd.DataFrame(
+        {
+            "operating_day": [date(2026, 12, 14)] * 3 + [date(2026, 12, 15)] * 2,
+            "target": "load",
+            "forecaster": ["gridcast", "ercot", "baseline", "gridcast", "ercot"],
+            "mape": [1.5, 1.2, 3.0, 0.9, 1.1],
+        }
+    )
+    out = service.live_record("load", date(2026, 12, 14), date(2026, 12, 17), locked, graded)
+    by = {r["day"]: r for r in out["rows"]}
+    assert by["2026-12-14"]["status"] == "graded" and by["2026-12-14"]["version"] == "lgbm-v3"
+    assert round(by["2026-12-14"]["diff"], 6) == 0.3 and by["2026-12-14"]["baseline"] == 3.0
+    assert by["2026-12-16"]["status"] == "missed"  # no lock that day
+    assert by["2026-12-17"]["status"] == "pending"
+    assert (out["ahead"], out["graded"]) == (1, 2)  # Dec 15 ahead, Dec 14 behind
+
+
+def test_misses_by_hour_uses_only_hours_both_forecast():
+    import pandas as pd
+
+    from api import service
+
+    idx = pd.date_range("2026-12-14 06:00", periods=3, freq="h", tz="UTC")  # 0-2 AM CT
+    fr = pd.DataFrame(
+        {
+            "actual": [100.0, 100.0, 100.0],
+            "ercot": [110.0, 90.0, 120.0],
+            "gridcast": [95.0, None, 100.0],
+        },
+        index=idx,
+    )
+    out = service.misses_by_hour(fr)
+    assert out["hours"] == 2 and out["days"] == 1  # the 1 AM hour has no gridcast
+    s = out["summary"]
+    assert s["gridcast_mae"] == 2.5 and s["ercot_mae"] == 15.0
+    assert s["gridcast_bias"] == -2.5 and s["ercot_bias"] == 15.0
+    assert [r["hour"] for r in out["rows"]] == [0, 2]

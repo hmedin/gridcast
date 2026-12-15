@@ -199,6 +199,76 @@ def daily_error(target: str, ercot_err: pd.DataFrame, graded: pd.DataFrame) -> l
     return records(df)
 
 
+def live_record(
+    target: str, first: date | None, last: date, locked: pd.DataFrame, graded: pd.DataFrame
+) -> dict:
+    """The live record, one row per operating day from the first locked forecast to
+    ``last``: model version, gridcast / ERCOT / baseline error (same hours, from the grade
+    table) and a status: graded, pending (locked, not yet graded) or missed (no lock)."""
+    m = metric_for(target)
+    if first is None:
+        return {"metric": m, "first_day": None, "rows": [], "ahead": 0, "graded": 0}
+    g = graded[graded["target"] == target]
+    err = g.pivot_table(index="operating_day", columns="forecaster", values=m, aggfunc="first")
+    ver = locked.set_index("operating_day")["model_version"] if len(locked) else pd.Series()
+    ver.index = [pd.Timestamp(d).date() for d in ver.index]
+    err.index = [pd.Timestamp(d).date() for d in err.index]
+    rows, ahead, n = [], 0, 0
+    d = first
+    while d <= last:
+        e = err.loc[d] if d in err.index else None
+        ours = clean(e.get("gridcast")) if e is not None else None
+        theirs = clean(e.get("ercot")) if e is not None else None
+        status = "graded" if ours is not None else "pending" if d in ver.index else "missed"
+        if status == "graded" and theirs is not None:
+            n += 1
+            ahead += int(ours <= theirs)
+        rows.append(
+            {
+                "day": d.isoformat(),
+                "version": ver.get(d),
+                "status": status,
+                "gridcast": ours,
+                "ercot": theirs,
+                "baseline": clean(e.get("baseline")) if e is not None else None,
+                "diff": clean(ours - theirs) if ours is not None and theirs is not None else None,
+            }
+        )
+        d += timedelta(days=1)
+    return {"metric": m, "first_day": first.isoformat(), "rows": rows, "ahead": ahead, "graded": n}
+
+
+def misses_by_hour(fr: pd.DataFrame) -> dict:
+    """Error by Central hour of day for gridcast and ERCOT, on hours where both forecasts
+    and the official actual exist (``fr``: forecast_range output, UTC index). Mean
+    absolute error and bias (forecast minus actual, + = too high) in MW."""
+    cols = ["actual", "ercot", "gridcast"]
+    d = fr.reindex(columns=cols).astype(float).dropna()
+    if d.empty:
+        return {"rows": [], "hours": 0, "days": 0, "summary": None}
+    ct = d.index.tz_convert(CT)
+    eo, ee = d["gridcast"] - d["actual"], d["ercot"] - d["actual"]
+    by = (
+        pd.DataFrame(
+            {
+                "gridcast_mae": eo.abs().groupby(ct.hour).mean(),
+                "ercot_mae": ee.abs().groupby(ct.hour).mean(),
+                "gridcast_bias": eo.groupby(ct.hour).mean(),
+                "ercot_bias": ee.groupby(ct.hour).mean(),
+            }
+        )
+        .rename_axis("hour")
+        .reset_index()
+    )
+    summary = {
+        "gridcast_mae": clean(eo.abs().mean()),
+        "ercot_mae": clean(ee.abs().mean()),
+        "gridcast_bias": clean(eo.mean()),
+        "ercot_bias": clean(ee.mean()),
+    }
+    return {"rows": records(by), "hours": len(d), "days": len(set(ct.date)), "summary": summary}
+
+
 def forecast_day(fv: pd.DataFrame) -> list[dict]:
     df = fv.rename(columns={"ercot_day_ahead": "ercot"}).copy()
     df["label"] = hour_labels(df["hour"])

@@ -74,7 +74,7 @@ export function ErcotErrors() {
                 ) : (
                   <div className="empty">No complete days yet.</div>
                 )}
-                <h3 className="sub">Average miss by hour of day</h3>
+                <h3 className="sub">Bias by hour of day (+ = too high)</h3>
                 <BarsChart data={data.by_hour} x="label" y="bias" name="Forecast minus actual" zeroLine
                   format={signed} yFormat={axisMW} height={190} />
               </div>

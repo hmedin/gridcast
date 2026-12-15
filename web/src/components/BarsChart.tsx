@@ -24,6 +24,8 @@ export function BarsChart(props: {
   xFormat?: (v: string) => string
   tipTitle?: (v: string) => string
   highlight?: (row: Row) => boolean
+  /** per-bar colour (overrides highlight) */
+  colorOf?: (row: Row) => string
   height?: number
   zeroLine?: boolean
   color?: string
@@ -92,7 +94,7 @@ export function BarsChart(props: {
         barCategoryGap: '18%',
         data: props.data.map((r) => ({
           value: get(r, props.y) as number,
-          itemStyle: { color: props.highlight?.(r) ? t.barStrong : base, borderRadius: Number(get(r, props.y)) < 0 ? [0, 0, 4, 4] : [4, 4, 0, 0] },
+          itemStyle: { color: props.colorOf?.(r) ?? (props.highlight?.(r) ? t.barStrong : base), borderRadius: Number(get(r, props.y)) < 0 ? [0, 0, 4, 4] : [4, 4, 0, 0] },
         })),
         emphasis: { disabled: true },
         markLine: props.zeroLine

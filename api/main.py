@@ -110,6 +110,36 @@ def daily_error(
     return {"target": target, "basis": b, "unit": "%" if target == "load" else "MW", "rows": rows}
 
 
+@app.get("/api/live-record")
+@cached
+def live_record(target: Target = "load", basis: Basis = "output") -> dict:
+    e = engine()
+    first = queries.first_issued_day(e, target)
+    last = today() + timedelta(days=1)
+    start = first or last
+    b = "output" if target == "load" else basis
+    locked = queries.locked_versions(e, target, start, last)
+    if last not in {pd.Timestamp(d).date() for d in locked["operating_day"]}:
+        last = today()  # tomorrow isn't due until 10:00 today: not a miss yet
+    out = service.live_record(
+        target,
+        first,
+        last,
+        locked,
+        queries.grades(e, start, last, b),
+    )
+    return {"target": target, "basis": b, "unit": "%" if target == "load" else "MW", **out}
+
+
+@app.get("/api/misses-by-hour")
+@cached
+def misses_by_hour(target: Target = "load", days: int = Query(30, ge=7, le=90)) -> dict:
+    end = today()
+    start = end - timedelta(days=days)
+    fr = queries.forecast_range(engine(), target, start, end)
+    return {"target": target, "days_requested": days, **service.misses_by_hour(fr)}
+
+
 @app.get("/api/forecast")
 @cached
 def forecast(target: Target = "load", day: date | None = None) -> dict:

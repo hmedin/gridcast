@@ -137,7 +137,7 @@ export function TimeChart(props: {
       if (typeof yd[1] === 'number') yAxis.max = yd[1]
     }
     const lines: Record<string, unknown>[] = []
-    if (props.zeroLine) lines.push({ yAxis: 0, lineStyle: { color: t.ink2, type: [2, 3] }, label: { show: false } })
+    if (props.zeroLine) lines.push({ yAxis: 0, lineStyle: { color: t.axis, type: 'solid' }, label: { show: false } })
     for (const r of props.refLines ?? [])
       lines.push({ yAxis: r.y, lineStyle: { color: t.ink2, type: [4, 4] }, label: { formatter: r.label, position: 'insideStartTop', color: t.ink2, fontSize: 11 } })
     if (nowMs && nowMs > x0 && nowMs < x1)
@@ -150,7 +150,7 @@ export function TimeChart(props: {
       showSymbol: false,
       symbolSize: 7,
       connectNulls: false,
-      smooth: s.kind === 'step' || props.stacked ? false : 0.25,
+      smooth: false, // hourly values: straight segments, nothing invented between hours
       smoothMonotone: 'x',
       step: s.kind === 'step' ? 'end' : false,
       stack: props.stacked ? 'a' : undefined,

@@ -1,19 +1,27 @@
 import { useApi, type Status } from '../api'
 import { ago } from '../format'
 import { setThemeMode, useThemeMode, type ThemeMode } from '../theme'
+import { PAGE } from '../page'
 
-const LINKS = [
-  ['scorecard', 'Scorecard'],
-  ['risk', 'Price risk'],
-  ['map', 'Map'],
-  ['now', 'Now'],
-  ['net-load', 'Grid'],
-  ['forecast', 'Forecast'],
-  ['ercot-errors', 'ERCOT misses'],
-  ['ev', 'Plug in'],
-  ['prices', 'Prices'],
-  ['curtailment', 'Curtailment'],
-] as const
+const LINKS = {
+  main: [
+    ['scorecard', 'Scorecard'],
+    ['record', 'Record'],
+    ['forecast', 'Forecast'],
+    ['misses', 'Misses'],
+    ['outlook', 'Tomorrow'],
+    ['prices', 'Prices'],
+    ['ev', 'Plug in'],
+  ],
+  explore: [
+    ['risk', 'Price risk'],
+    ['map', 'Map'],
+    ['now', 'Now'],
+    ['net-load', 'Grid'],
+    ['ercot-errors', 'ERCOT misses'],
+    ['batteries', 'Batteries'],
+  ],
+} as const
 
 export function Logo() {
   return (
@@ -55,7 +63,8 @@ export function TopBar() {
       <div className="topbar-inner">
         <a className="brand" href="#top"><Logo />gridcast</a>
         <div className="navlinks">
-          {LINKS.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+          {LINKS[PAGE].map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+          <a className="page-link" href={PAGE === 'explore' ? '/' : '/explore'}>{PAGE === 'explore' ? 'Scorecard page' : 'Explore →'}</a>
         </div>
         {data && (
           <a href="#status" className={`pill ${bad ? 'warn' : 'good'}`}

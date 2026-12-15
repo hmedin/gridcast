@@ -137,6 +137,20 @@ def issued_days(engine: Engine, target: str, start_day: date, end_day: date) -> 
     return {pd.Timestamp(d).date() for d in df["operating_day"]}
 
 
+def locked_versions(engine: Engine, target: str, start_day: date, end_day: date) -> pd.DataFrame:
+    """One row per operating day with a locked gridcast forecast: its model version and
+    lock time (operating_day, model_version, issued_at)."""
+    return _df(
+        engine,
+        "SELECT operating_day, min(model_version) AS model_version, min(issued_at) AS issued_at "
+        "FROM forecast WHERE target = :t AND model = 'gridcast' "
+        "AND operating_day >= :a AND operating_day <= :b GROUP BY operating_day",
+        t=target,
+        a=start_day,
+        b=end_day,
+    )
+
+
 def first_issued_day(engine: Engine, target: str) -> date | None:
     """Our first-ever locked forecast day for ``target`` (missed days count from here)."""
     df = _df(
