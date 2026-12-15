@@ -100,10 +100,22 @@ export function Heatmap(props: {
     const k = Math.min(1, Math.abs(v) / scale)
     return mix(t.divMid, v > 0 ? t.divPos : t.divNeg, k)
   }
-  const hours = Array.from({ length: 24 }, (_, i) => i)
   const hourLabel = (h: number) => (h === 0 ? '12a' : h < 12 ? `${h}a` : h === 12 ? '12p' : `${h - 12}p`)
-  const tick = mobile ? 6 : 3
-  const h = hover ? props.rows[hover.r] : null
+  // Phones: 3-hour blocks (mean of the hours that have data), so 8 tappable cells fit
+  // the screen without sideways scrolling. Desktop: every hour.
+  const block = mobile ? 3 : 1
+  const ncol = 24 / block
+  const cols = Array.from({ length: ncol }, (_, i) => i * block)
+  const rows = props.rows.map((r) => ({
+    ...r,
+    cells: cols.map((c) => {
+      const v = r.cells.slice(c, c + block).filter((x): x is number => x != null)
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null
+    }),
+  }))
+  const colLabel = (c: number) => (block === 1 ? hourLabel(cols[c]) : `${hourLabel(cols[c])}–${hourLabel((cols[c] + block) % 24)}`)
+  const tick = mobile ? 1 : 3
+  const h = hover ? rows[hover.r] : null
   const hv = hover && h ? h.cells[hover.c] : null
   return (
     <div className="heat">
@@ -112,10 +124,11 @@ export function Heatmap(props: {
         <span className="heat-ramp" style={{ background: `linear-gradient(90deg, ${t.divNeg}, ${t.divMid}, ${t.divPos})` }} />
         <span>{props.posLabel}</span>
         <span className="heat-readout" aria-live="polite">
-          {h && hover ? `${h.label}, ${hourLabel(hover.c)}: ${hv == null ? 'no data' : props.format(hv)}` : (mobile ? 'Tap a cell for the value' : 'Hover a cell for the value')}
+          {h && hover ? `${h.label}, ${colLabel(hover.c)}${block > 1 ? ' avg' : ''}: ${hv == null ? 'no data' : props.format(hv)}` : (mobile ? 'Tap a cell for the value' : 'Hover a cell for the value')}
         </span>
       </div>
       <div className="heat-grid" role="grid" tabIndex={0}
+        style={{ gridTemplateColumns: `${mobile ? 38 : 46}px repeat(${ncol}, minmax(0, 1fr))` }}
         aria-label="Forecast error by day and hour. Use the arrow keys to move between cells."
         onMouseLeave={() => setHover(null)}
         onFocus={() => { if (!hover) setHover({ r: 0, c: 0 }) }}
@@ -126,20 +139,20 @@ export function Heatmap(props: {
           e.preventDefault()
           const cur = hover ?? { r: 0, c: 0 }
           setHover({
-            r: Math.min(props.rows.length - 1, Math.max(0, cur.r + d[0])),
-            c: Math.min(23, Math.max(0, cur.c + d[1])),
+            r: Math.min(rows.length - 1, Math.max(0, cur.r + d[0])),
+            c: Math.min(ncol - 1, Math.max(0, cur.c + d[1])),
           })
         }}>
         <div className="heat-corner" />
-        {hours.map((hh) => (
-          <div key={hh} className="heat-col" aria-hidden>{hh % tick === 0 ? hourLabel(hh) : ''}</div>
+        {cols.map((hh, ci) => (
+          <div key={hh} className="heat-col" aria-hidden>{ci % tick === 0 ? hourLabel(hh) : ''}</div>
         ))}
-        {props.rows.map((r, ri) => (
+        {rows.map((r, ri) => (
           <Fragment key={r.day}>
             <div className="heat-row" aria-hidden>{ri % (mobile ? 3 : 2) === 0 ? r.label : ''}</div>
             {r.cells.map((v, ci) => (
               <div key={ci} className="heat-cell" role="gridcell" tabIndex={-1}
-                aria-label={`${r.label} ${hourLabel(ci)}: ${v == null ? 'no data' : props.format(v)}`}
+                aria-label={`${r.label} ${colLabel(ci)}: ${v == null ? 'no data' : props.format(v)}`}
                 style={{ background: color(v), outline: hover && hover.r === ri && hover.c === ci ? `2px solid ${t.ink}` : undefined }}
                 onMouseEnter={() => setHover({ r: ri, c: ci })} onClick={() => setHover({ r: ri, c: ci })} />
             ))}
