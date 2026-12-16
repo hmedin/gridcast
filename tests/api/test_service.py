@@ -380,7 +380,7 @@ def test_live_record_marks_graded_pending_and_missed_days():
         {
             "operating_day": [date(2026, 12, 14)] * 3 + [date(2026, 12, 15)] * 2,
             "target": "load",
-            "forecaster": ["gridcast", "ercot", "baseline", "gridcast", "ercot"],
+            "forecaster": ["gridcast", "ercot_da", "baseline", "gridcast", "ercot_da"],
             "mape": [1.5, 1.2, 3.0, 0.9, 1.1],
         }
     )

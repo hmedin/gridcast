@@ -218,7 +218,7 @@ def live_record(
     while d <= last:
         e = err.loc[d] if d in err.index else None
         ours = clean(e.get("gridcast")) if e is not None else None
-        theirs = clean(e.get("ercot")) if e is not None else None
+        theirs = clean(e.get("ercot_da")) if e is not None else None
         status = "graded" if ours is not None else "pending" if d in ver.index else "missed"
         if status == "graded" and theirs is not None:
             n += 1
